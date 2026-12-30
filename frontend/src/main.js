@@ -446,7 +446,6 @@ async function signUp() {
 }
 
 async function openWorkspace(session) {
-  elements.routeLoading.classList.add("hidden");
   state.workspace = session.workspace;
   state.account = session.account || null;
   if (state.account?.isOwner) {
@@ -498,6 +497,7 @@ async function openWorkspace(session) {
       if (error.status !== 404) throw error;
       showNotFound();
     }
+    elements.routeLoading.classList.add("hidden");
     return;
   }
   elements.app.dataset.route = "studio";
@@ -505,6 +505,7 @@ async function openWorkspace(session) {
   elements.studioShell.classList.remove("hidden");
   elements.ownerPanel.classList.add("hidden");
   await loadWorkspaceData();
+  elements.routeLoading.classList.add("hidden");
   if (state.account?.isOwner && !state.config?.generationAvailable) {
     elements.generate.disabled = true;
     setFormError("The server-managed Kaggle worker is not configured.");
@@ -1442,8 +1443,16 @@ async function initialize() {
   resolveRoute();
   setupRouteCustomSelects();
   if (isLandingRoute) {
-    elements.routeLoading.classList.add("hidden");
     elements.app.dataset.route = "landing";
+    if (document.querySelector("#landing-root .preloader")) {
+      elements.routeLoading.classList.add("hidden");
+    } else {
+      window.addEventListener(
+        "mixam:landing-ready",
+        () => elements.routeLoading.classList.add("hidden"),
+        { once: true },
+      );
+    }
     return;
   }
   try {

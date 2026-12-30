@@ -740,6 +740,10 @@ export default function LandingPage() {
   );
 
   useEffect(() => {
+    window.dispatchEvent(new Event("mixam:landing-ready"));
+  }, []);
+
+  useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
     const updatePreference = () => setReducedMotion(query.matches);
     query.addEventListener("change", updatePreference);
