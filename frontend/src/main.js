@@ -430,7 +430,7 @@ async function signInOwner() {
     throw new Error("Owner access could not be verified.");
   }
   ownerLinkKey = "";
-  window.location.replace("/owner");
+  window.location.replace("/studio");
 }
 
 async function signUp() {
