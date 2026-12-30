@@ -369,7 +369,7 @@ function CardDrawing({ kind }) {
 const howSteps = [
   { number: "01", title: "VOICE", kind: "voice", lines: ["record or upload", "PCM WAV", "2-30 seconds", "exact transcript"] },
   { number: "02", title: "SCRIPT", kind: "script", lines: ["your words", "up to 12,000 characters", "your saved voice"] },
-  { number: "03", title: "KAGGLE", kind: "kaggle", lines: ["private job", "start it yourself", "or automatic, if configured"] },
+  { number: "03", title: "KAGGLE", kind: "kaggle", lines: ["private job", "run it yourself", "upload audio when ready"] },
   { number: "04", title: "AUDIO", kind: "audio", lines: ["preview", "download WAV", "download MP3"] }
 ];
 
@@ -571,7 +571,7 @@ function FaqScene() {
     ["What sample do I need?", "A 2-30 second PCM WAV."],
     ["Why a transcript?", "Mixam needs the exact words spoken in the sample."],
     ["How long can a script be?", "Up to 12,000 characters."],
-    ["Do I start Kaggle myself?", "Yes, or use the automatic option if configured."],
+    ["Do I start Kaggle myself?", "Yes. Mixam prepares the private notebook; you tap Run All in Kaggle."],
     ["What can I download?", "WAV or MP3."]
   ];
 

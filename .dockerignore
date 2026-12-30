@@ -3,6 +3,10 @@
 owner-link.txt
 supabase/.temp
 frontend/dist
+backup
+backups
+*.bak
+*.backup
 .git
 .venv
 venv

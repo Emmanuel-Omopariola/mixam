@@ -275,7 +275,7 @@ class SupabaseGateway:
         )
         return rows[0] if rows else None
 
-    def list_admin_accounts(self) -> list[dict[str, Any]]:
+    def list_owner_accounts(self) -> list[dict[str, Any]]:
         accounts: list[dict[str, Any]] = []
         offset = 0
         page_size = 1000
@@ -296,9 +296,9 @@ class SupabaseGateway:
                 return accounts
             offset += page_size
 
-    def list_admin_workspace_ids(self, table: str) -> list[str]:
+    def list_owner_workspace_ids(self, table: str) -> list[str]:
         if table not in {"voice_profiles", "generation_jobs"}:
-            raise ValueError("Unsupported admin count table.")
+            raise ValueError("Unsupported owner count table.")
         values: list[str] = []
         offset = 0
         page_size = 1000
@@ -322,7 +322,7 @@ class SupabaseGateway:
                 return values
             offset += page_size
 
-    def list_admin_recent_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
+    def list_owner_recent_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
         return self._rest(
             "GET",
             "generation_jobs",

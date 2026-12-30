@@ -3,13 +3,13 @@ import "./style.css";
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_SCRIPT_CHARACTERS = 12000;
+const OWNER_SESSION_MARKER = "mixam-owner-session";
 let routePath = "/";
 let isLandingRoute = false;
 let isLoginRoute = false;
 let isStudioRoute = false;
 let isOwnerRoute = false;
-let isAdminRoute = false;
-let adminView = "overview";
+let ownerView = "overview";
 let ownerLinkKey = "";
 let customSelectsInitialized = false;
 
@@ -18,14 +18,13 @@ function resolveRoute() {
   isLandingRoute = routePath === "/";
   isLoginRoute = routePath === "/login";
   isStudioRoute = routePath === "/studio";
-  isOwnerRoute = routePath === "/owner";
-  adminView = routePath === "/admin/users"
+  isOwnerRoute = ["/owner", "/owner/users", "/owner/jobs"].includes(routePath);
+  ownerView = routePath === "/owner/users"
     ? "users"
-    : routePath === "/admin/jobs"
+    : routePath === "/owner/jobs"
       ? "jobs"
       : "overview";
-  isAdminRoute = ["/admin", "/admin/users", "/admin/jobs"].includes(routePath);
-  ownerLinkKey = isOwnerRoute ? window.location.hash.slice(1) : "";
+  ownerLinkKey = routePath === "/owner" ? window.location.hash.slice(1) : "";
 }
 
 resolveRoute();
@@ -34,7 +33,7 @@ const elements = {
   topbar: $(".topbar"),
   badge: $("#workspace-badge"),
   avatar: $("#workspace-avatar"),
-  adminLink: $("#admin-link"),
+  ownerLink: $("#owner-link"),
   signOut: $("#sign-out-button"),
   authPanel: $("#auth-panel"),
   authForm: $("#auth-form"),
@@ -43,24 +42,25 @@ const elements = {
   authCode: $("#auth-code"),
   authSubmit: $("#auth-submit"),
   authModeToggle: $("#auth-mode-toggle"),
+  authHome: $(".auth-home"),
   authError: $("#auth-error"),
   ownerAuthForm: $("#owner-auth-form"),
   ownerAuthCode: $("#owner-auth-code"),
   ownerAuthSubmit: $("#owner-auth-submit"),
   ownerAuthError: $("#owner-auth-error"),
   studioShell: $("#studio-shell"),
-  adminPanel: $("#admin-panel"),
+  ownerPanel: $("#owner-panel"),
   notFoundPanel: $("#not-found-panel"),
-  adminError: $("#admin-error"),
-  adminTotals: $("#admin-totals"),
-  adminOverview: $("#admin-overview-view"),
-  adminOverviewActivity: $("#admin-overview-activity"),
-  adminUsersView: $("#admin-users-view"),
-  adminJobsView: $("#admin-jobs-view"),
-  adminNav: $(".admin-menu"),
-  adminSignOut: $("#admin-sign-out-button"),
-  adminUsers: $("#admin-users-body"),
-  adminJobs: $("#admin-recent-jobs"),
+  ownerError: $("#owner-error"),
+  ownerTotals: $("#owner-totals"),
+  ownerOverview: $("#owner-overview-view"),
+  ownerOverviewActivity: $("#owner-overview-activity"),
+  ownerUsersView: $("#owner-users-view"),
+  ownerJobsView: $("#owner-jobs-view"),
+  ownerNav: $(".owner-menu"),
+  ownerSignOut: $("#owner-sign-out-button"),
+  ownerUsers: $("#owner-users-body"),
+  ownerJobs: $("#owner-recent-jobs"),
   kaggleSettings: $("#kaggle-settings"),
   kaggleStatus: $("#kaggle-connection-status"),
   kaggleTokenForm: $("#kaggle-token-form"),
@@ -106,8 +106,6 @@ const elements = {
   script: $("#script-input"),
   scriptCount: $("#script-count"),
   scriptProgress: $("#script-progress-bar"),
-  mode: $("#generation-mode"),
-  modeHelp: $("#mode-help"),
   generate: $("#generate-button"),
   formError: $("#form-error"),
   jobs: $("#jobs-list"),
@@ -330,11 +328,7 @@ function syncCustomSelect(select) {
 function setupRouteCustomSelects() {
   if (isLandingRoute || customSelectsInitialized) return;
   customSelectsInitialized = true;
-  [
-    elements.project,
-    elements.voiceSelect,
-    elements.mode,
-  ].forEach(setupCustomSelect);
+  [elements.project, elements.voiceSelect].forEach(setupCustomSelect);
 }
 
 function showToast(message, isError = false) {
@@ -356,14 +350,12 @@ function setBadge(label, online = true) {
 
 function redirectAfterSessionEnd() {
   const ownerSession = state.account?.isOwner === true;
+  if (ownerSession) {
+    sessionStorage.setItem(OWNER_SESSION_MARKER, "ended");
+  }
   state.account = null;
   state.workspace = null;
-  if (ownerSession) {
-    sessionStorage.setItem("mixam-owner-session-ended", "1");
-  } else {
-    sessionStorage.removeItem("mixam-owner-session-ended");
-  }
-  window.location.replace("/login");
+  window.location.replace(ownerSession ? "/owner" : "/login");
 }
 
 async function apiFetch(path, options = {}) {
@@ -437,8 +429,7 @@ async function signInOwner() {
     throw new Error("Owner access could not be verified.");
   }
   ownerLinkKey = "";
-  sessionStorage.removeItem("mixam-owner-session-ended");
-  window.location.replace("/admin");
+  window.location.replace("/owner");
 }
 
 async function signUp() {
@@ -456,19 +447,19 @@ async function signUp() {
 async function openWorkspace(session) {
   state.workspace = session.workspace;
   state.account = session.account || null;
+  if (state.account?.isOwner) {
+    sessionStorage.setItem(OWNER_SESSION_MARKER, "active");
+  } else {
+    sessionStorage.removeItem(OWNER_SESSION_MARKER);
+  }
   elements.app.classList.remove("auth-pending", "workspace-locked");
-  elements.app.dataset.route = isAdminRoute ? routePath.slice(1).replace("/", "-") : "studio";
-  elements.app.classList.toggle("admin-open", isAdminRoute);
-  elements.app.classList.toggle("studio-open", !isAdminRoute);
-  elements.topbar.classList.toggle("hidden", isAdminRoute);
   elements.authPanel.classList.add("hidden");
   elements.form.classList.remove("form-disabled");
   elements.kaggleSettings.classList.toggle(
     "hidden",
     !state.config?.supabase.enabled || state.account?.isOwner,
   );
-  elements.adminLink.classList.toggle("hidden", !state.account?.isOwner);
-  elements.signOut.classList.remove("hidden");
+  elements.ownerLink.classList.toggle("hidden", !state.account?.isOwner);
   const initial = String(state.account?.name || state.workspace.name || "M")
     .trim()
     .charAt(0)
@@ -481,26 +472,36 @@ async function openWorkspace(session) {
   setBadge(state.account?.name || "PRIVATE WORKSPACE");
   elements.footerStatus.textContent = `${state.account?.name || state.workspace.name} · private workspace`;
   elements.notFoundPanel.classList.add("hidden");
-  if (isAdminRoute) {
+  elements.app.classList.toggle("owner-open", isOwnerRoute);
+  elements.app.classList.toggle("studio-open", !isOwnerRoute);
+  elements.topbar.classList.toggle("hidden", isOwnerRoute);
+  if (isOwnerRoute) {
+    if (state.account?.isOwner !== true) {
+      showNotFound();
+      return;
+    }
+    elements.app.dataset.route = `owner-${ownerView}`;
     elements.studioShell.classList.add("hidden");
-    elements.adminPanel.classList.remove("hidden");
-    elements.adminNav.querySelectorAll("[data-admin-nav]").forEach((link) => {
-      if (link.dataset.adminNav === adminView) {
+    elements.ownerPanel.classList.remove("hidden");
+    elements.ownerNav.querySelectorAll("[data-owner-nav]").forEach((link) => {
+      if (link.dataset.ownerNav === ownerView) {
         link.setAttribute("aria-current", "page");
       } else {
         link.removeAttribute("aria-current");
       }
     });
     try {
-      await loadAdminOverview();
+      await loadOwnerDashboard();
     } catch (error) {
       if (error.status !== 404) throw error;
-      showAdminNotFound();
+      showNotFound();
     }
     return;
   }
+  elements.app.dataset.route = "studio";
+  elements.signOut.classList.remove("hidden");
   elements.studioShell.classList.remove("hidden");
-  elements.adminPanel.classList.add("hidden");
+  elements.ownerPanel.classList.add("hidden");
   await loadWorkspaceData();
   if (state.account?.isOwner && !state.config?.generationAvailable) {
     elements.generate.disabled = true;
@@ -516,8 +517,7 @@ async function activateWorkspace(session) {
     return;
   }
   elements.authName.value = "";
-  sessionStorage.removeItem("mixam-owner-session-ended");
-  window.location.assign(session.account?.isOwner ? "/admin" : "/studio");
+  window.location.assign(session.account?.isOwner ? "/owner" : "/studio");
 }
 
 async function signOut() {
@@ -525,16 +525,14 @@ async function signOut() {
   try {
     await apiFetch("/api/auth/logout", { method: "POST" });
   } catch (error) {
-    if (error.status !== 401) {
-      showToast(`Could not close workspace session: ${error.message}`, true);
-    }
+    if (error.status === 401) return;
+    showToast(`Could not close workspace session: ${error.message}`, true);
+    return;
   }
   if (ownerSession) {
-    sessionStorage.setItem("mixam-owner-session-ended", "1");
-  } else {
-    sessionStorage.removeItem("mixam-owner-session-ended");
+    sessionStorage.setItem(OWNER_SESSION_MARKER, "ended");
   }
-  window.location.replace("/login");
+  window.location.replace(ownerSession ? "/owner" : "/login");
 }
 
 async function loadProjects() {
@@ -554,93 +552,91 @@ async function loadWorkspaceData() {
   await Promise.all(requests);
 }
 
-function formatAdminDate(value) {
+function formatOwnerDate(value) {
   if (!value) return "Never";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
 }
 
-function showAdminNotFound() {
+function showNotFound(message = "") {
   elements.app.dataset.route = "not-found";
-  elements.app.classList.remove("auth-pending", "workspace-locked", "studio-open", "admin-open");
+  elements.app.classList.remove(
+    "auth-pending",
+    "workspace-locked",
+    "studio-open",
+    "owner-open",
+  );
   elements.topbar.classList.add("hidden");
   elements.authPanel.classList.add("hidden");
   elements.studioShell.classList.add("hidden");
-  elements.adminPanel.classList.add("hidden");
+  elements.ownerPanel.classList.add("hidden");
   elements.notFoundPanel.classList.remove("hidden");
-  elements.adminLink.classList.add("hidden");
+  elements.notFoundPanel.querySelector("h1").textContent = message
+    ? "Session closed"
+    : "Page not found";
+  elements.notFoundPanel.querySelector("p:last-child").textContent =
+    message || "This page is unavailable.";
+  elements.ownerLink.classList.add("hidden");
   elements.signOut.classList.add("hidden");
 }
 
-async function loadAdminOverview() {
+async function loadOwnerDashboard() {
   const viewTitles = { overview: "Overview", users: "Users", jobs: "Jobs" };
-  $("#admin-title").textContent = viewTitles[adminView];
-  const response = await apiFetch("/api/admin/overview");
+  $("#owner-title").textContent = viewTitles[ownerView];
+  const response = await apiFetch("/api/owner/overview");
   const overview = await response.json();
   const totals = overview.totals || {};
-  elements.adminError.textContent = "";
-  elements.adminError.classList.add("hidden");
-  elements.adminTotals.innerHTML = [
+  elements.ownerError.textContent = "";
+  elements.ownerError.classList.add("hidden");
+  elements.ownerTotals.innerHTML = [
     ["Users", totals.users],
     ["Voice profiles", totals.voices],
     ["Generation jobs", totals.jobs],
     ["Recent errors", totals.recentErrors],
   ].map(([label, value]) => `
-    <article class="admin-total">
+    <article class="owner-total">
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(value ?? 0)}</strong>
     </article>`).join("");
 
   const users = Array.isArray(overview.users) ? overview.users : [];
-  elements.adminUsers.innerHTML = users.length
+  elements.ownerUsers.innerHTML = users.length
     ? users.map((user) => `
       <tr>
         <td>${escapeHtml(user.name)}</td>
-        <td>${escapeHtml(formatAdminDate(user.joinedAt))}</td>
-        <td>${escapeHtml(formatAdminDate(user.lastActiveAt))}</td>
+        <td>${escapeHtml(formatOwnerDate(user.joinedAt))}</td>
+        <td>${escapeHtml(formatOwnerDate(user.lastActiveAt))}</td>
         <td>${user.kaggleConnected ? "Connected" : "No"}</td>
         <td>${escapeHtml(user.voiceCount ?? 0)}</td>
         <td>${escapeHtml(user.jobCount ?? 0)}</td>
-        <td>${user.disabled ? "Disabled" : "Active"}</td>
-        <td class="admin-actions">
-          <button class="button button-ghost" type="button"
-            data-admin-action="status"
-            data-workspace-id="${escapeHtml(user.workspaceId)}"
-            data-name="${escapeHtml(user.name)}"
-            data-disabled="${Boolean(user.disabled)}">${user.disabled ? "Enable" : "Disable"}</button>
-          <button class="button button-danger" type="button"
-            data-admin-action="delete"
-            data-workspace-id="${escapeHtml(user.workspaceId)}"
-            data-name="${escapeHtml(user.name)}">Delete</button>
-        </td>
       </tr>`).join("")
-    : '<tr><td colspan="8" class="admin-empty">No user accounts.</td></tr>';
+    : '<tr><td colspan="6" class="owner-empty">No user accounts.</td></tr>';
 
   const jobs = Array.isArray(overview.recentJobs) ? overview.recentJobs : [];
-  elements.adminJobs.innerHTML = jobs.length
+  elements.ownerJobs.innerHTML = jobs.length
     ? jobs.map((job) => `
-      <article class="admin-job">
-        <div class="admin-job-heading">
+      <article class="owner-job">
+        <div class="owner-job-heading">
           <strong>${escapeHtml(job.userName || "Unknown user")}</strong>
-          <span>${escapeHtml(job.status || "Unknown")} · ${escapeHtml(formatAdminDate(job.createdAt))}</span>
+          <span>${escapeHtml(job.status || "Unknown")} · ${escapeHtml(formatOwnerDate(job.createdAt))}</span>
         </div>
         <p>${escapeHtml(job.error || job.phase || "No error reported.")}</p>
       </article>`).join("")
-    : '<p class="admin-empty">No recent jobs.</p>';
+    : '<p class="owner-empty">No recent jobs.</p>';
   const recentErrors = jobs.filter((job) => job.error).slice(0, 5);
-  elements.adminOverviewActivity.innerHTML = recentErrors.length
+  elements.ownerOverviewActivity.innerHTML = recentErrors.length
     ? recentErrors.map((job) => `
-      <article class="admin-job">
-        <div class="admin-job-heading">
+      <article class="owner-job">
+        <div class="owner-job-heading">
           <strong>${escapeHtml(job.userName || "Unknown user")}</strong>
-          <span>${escapeHtml(job.status || "Unknown")} · ${escapeHtml(formatAdminDate(job.createdAt))}</span>
+          <span>${escapeHtml(job.status || "Unknown")} · ${escapeHtml(formatOwnerDate(job.createdAt))}</span>
         </div>
         <p>${escapeHtml(job.error)}</p>
       </article>`).join("")
-    : '<p class="admin-empty">No recent job errors.</p>';
-  elements.adminOverview.classList.toggle("hidden", adminView !== "overview");
-  elements.adminUsersView.classList.toggle("hidden", adminView !== "users");
-  elements.adminJobsView.classList.toggle("hidden", adminView !== "jobs");
+    : '<p class="owner-empty">No recent job errors.</p>';
+  elements.ownerOverview.classList.toggle("hidden", ownerView !== "overview");
+  elements.ownerUsersView.classList.toggle("hidden", ownerView !== "users");
+  elements.ownerJobsView.classList.toggle("hidden", ownerView !== "jobs");
 }
 
 async function loadKaggleStatus() {
@@ -1172,7 +1168,7 @@ elements.ownerAuthForm.addEventListener("submit", async (event) => {
       : error.message;
   } finally {
     elements.ownerAuthSubmit.disabled = !ownerLinkKey;
-    elements.ownerAuthSubmit.textContent = "Open owner studio";
+    elements.ownerAuthSubmit.textContent = "Sign in";
   }
 });
 elements.kaggleTokenForm.addEventListener("submit", async (event) => {
@@ -1235,49 +1231,7 @@ elements.deleteAccountForm.addEventListener("submit", async (event) => {
   }
 });
 elements.signOut.addEventListener("click", () => void signOut());
-elements.adminSignOut.addEventListener("click", () => void signOut());
-
-elements.adminUsers.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-admin-action]");
-  if (!button) return;
-  const workspaceId = button.dataset.workspaceId;
-  const action = button.dataset.adminAction;
-  if (!workspaceId) return;
-  if (action === "status") {
-    const disabled = button.dataset.disabled !== "true";
-    if (!window.confirm(`${disabled ? "Disable" : "Enable"} ${button.dataset.name}?`)) return;
-    button.disabled = true;
-    try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(workspaceId)}/status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ disabled, confirm: true }),
-      });
-      await loadAdminOverview();
-    } catch (error) {
-      elements.adminError.textContent = error.message;
-      elements.adminError.classList.remove("hidden");
-      button.disabled = false;
-    }
-    return;
-  }
-  if (action === "delete") {
-    if (!window.confirm(`Permanently delete ${button.dataset.name} and that user's Mixam data?`)) return;
-    button.disabled = true;
-    try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(workspaceId)}`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: true }),
-      });
-      await loadAdminOverview();
-    } catch (error) {
-      elements.adminError.textContent = error.message;
-      elements.adminError.classList.remove("hidden");
-      button.disabled = false;
-    }
-  }
-});
+elements.ownerSignOut.addEventListener("click", () => void signOut());
 
 elements.form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1299,7 +1253,6 @@ elements.form.addEventListener("submit", async (event) => {
   formData.set("voice_profile_id", state.selectedVoiceId);
   formData.set("script", elements.script.value.trim());
   formData.set("consent_to_kaggle", elements.consent.checked ? "true" : "false");
-  formData.set("mode", elements.mode.value);
   elements.generate.disabled = true;
   elements.generate.querySelector("span:nth-child(2)").textContent = "Sending to Kaggle…";
   try {
@@ -1307,9 +1260,7 @@ elements.form.addEventListener("submit", async (event) => {
     const job = await response.json();
     await loadJobs();
     startPolling(job);
-    showToast(elements.mode.value === "manual"
-      ? "Ready for Kaggle. Open Kaggle and tap Run All when ready."
-      : "Job queued. The GPU run may take several minutes.");
+    showToast("Ready for Kaggle. Open Kaggle and tap Run All when ready.");
   } catch (error) {
     setFormError(error.message);
   } finally {
@@ -1409,12 +1360,6 @@ elements.jobs.addEventListener("click", async (event) => {
   }
 });
 
-elements.mode.addEventListener("change", () => {
-  elements.modeHelp.textContent = elements.mode.value === "manual"
-    ? "Mixam prepares a private job without starting a run. Open Kaggle, click Run All, then return here. You can upload the WAV to this job if automatic upload fails."
-    : "Mixam uploads the private notebook and starts the Kaggle run automatically.";
-});
-
 elements.jobs.addEventListener("change", async (event) => {
   const input = event.target.closest(".manual-wav-input");
   if (!input?.files?.[0]) return;
@@ -1448,10 +1393,10 @@ window.addEventListener("beforeunload", () => {
 function showAuthRoute(ownerRoute = false) {
   elements.app.dataset.route = ownerRoute ? "owner" : "login";
   elements.app.classList.add("auth-pending", "workspace-locked");
-  elements.app.classList.remove("studio-open", "admin-open");
+  elements.app.classList.remove("studio-open", "owner-open");
   elements.topbar.classList.add("hidden");
   elements.studioShell.classList.remove("hidden");
-  elements.adminPanel.classList.add("hidden");
+  elements.ownerPanel.classList.add("hidden");
   elements.notFoundPanel.classList.add("hidden");
   elements.authPanel.classList.remove("hidden");
   elements.authForm.classList.toggle("hidden", ownerRoute);
@@ -1459,17 +1404,15 @@ function showAuthRoute(ownerRoute = false) {
   elements.authNameLabel.classList.toggle("hidden", ownerRoute);
   elements.authName.classList.toggle("hidden", ownerRoute);
   elements.authModeToggle.classList.toggle("hidden", ownerRoute);
+  elements.authHome.classList.toggle("hidden", ownerRoute);
   $("#auth-title").textContent = ownerRoute ? "Owner access" : "Enter the studio";
   elements.authError.textContent = "";
   elements.ownerAuthError.textContent = "";
   setAuthMode("signin");
 
   if (ownerRoute) {
-    elements.ownerAuthCode.disabled = !ownerLinkKey || !state.config?.supabase.enabled;
-    elements.ownerAuthSubmit.disabled = !ownerLinkKey || !state.config?.supabase.enabled;
-    if (!ownerLinkKey || !state.config?.supabase.enabled) {
-      elements.ownerAuthError.textContent = "This private owner link is unavailable.";
-    }
+    elements.ownerAuthCode.disabled = !state.config?.supabase.enabled;
+    elements.ownerAuthSubmit.disabled = !state.config?.supabase.enabled;
     setBadge("PRIVATE OWNER ACCESS", false);
     elements.footerStatus.textContent = "Enter your access code to continue";
     return;
@@ -1477,11 +1420,6 @@ function showAuthRoute(ownerRoute = false) {
 
   elements.authName.required = true;
   elements.authCode.required = true;
-  const ownerSessionEnded = sessionStorage.getItem("mixam-owner-session-ended") === "1";
-  sessionStorage.removeItem("mixam-owner-session-ended");
-  if (ownerSessionEnded) {
-    elements.authError.textContent = "Open your private link to sign in again.";
-  }
   setBadge("WORKSPACE LOCKED", false);
   elements.footerStatus.textContent = "Enter your access code to open your workspace";
 }
@@ -1509,7 +1447,7 @@ async function initialize() {
       if (state.config.supabase.enabled) {
         const session = await getCurrentSession();
         if (session) {
-          window.location.replace(session.account?.isOwner ? "/admin" : "/studio");
+          window.location.replace(session.account?.isOwner ? "/owner" : "/studio");
           return;
         }
       }
@@ -1517,16 +1455,31 @@ async function initialize() {
       return;
     }
     if (isOwnerRoute) {
-      if (state.config.supabase.enabled) {
-        const session = await getCurrentSession();
-        if (session) {
-          if (session.account?.isOwner) {
-            window.location.replace("/admin");
-          } else {
-            showAdminNotFound();
+      if (!state.config.supabase.enabled) {
+        showNotFound();
+        return;
+      }
+      const session = await getCurrentSession();
+      if (session) {
+        if (session.account?.isOwner === true) {
+          if (window.location.hash) {
+            window.history.replaceState(null, "", "/owner");
+            ownerLinkKey = "";
           }
-          return;
+          await openWorkspace(session);
+        } else {
+          showNotFound();
         }
+        return;
+      }
+      if (!ownerLinkKey) {
+        const ownerSessionEnded =
+          sessionStorage.getItem(OWNER_SESSION_MARKER) !== null;
+        sessionStorage.removeItem(OWNER_SESSION_MARKER);
+        showNotFound(
+          ownerSessionEnded ? "Open your private link to sign in again." : "",
+        );
+        return;
       }
       showAuthRoute(true);
       return;
@@ -1545,29 +1498,13 @@ async function initialize() {
       await openWorkspace(session);
       return;
     }
-    if (isAdminRoute) {
-      if (!state.config.supabase.enabled) {
-        showAdminNotFound();
-        return;
-      }
-      const session = await getCurrentSession();
-      if (!session) {
-        showAdminNotFound();
-        return;
-      }
-      await openWorkspace(session);
-      return;
-    }
-    showAdminNotFound();
+    showNotFound();
   } catch (error) {
     if (isOwnerRoute) {
-      showAuthRoute(true);
-      elements.ownerAuthError.textContent = "Owner sign-in is temporarily unavailable. Try again.";
+      showNotFound();
     } else if (isLoginRoute) {
       showAuthRoute(false);
       elements.authError.textContent = `Mixam API unavailable: ${error.message}`;
-    } else if (isAdminRoute) {
-      showAdminNotFound();
     } else {
       window.location.replace("/login");
     }

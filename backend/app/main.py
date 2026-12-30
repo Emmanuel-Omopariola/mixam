@@ -22,6 +22,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import (
     BackgroundTasks,
@@ -36,7 +37,13 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, Response, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    RedirectResponse,
+)
 
 from backend.app.kaggle_provider import (
     KaggleJobError,
@@ -73,7 +80,7 @@ DATA_DIR = Path(os.environ.get("MIXAM_DATA_DIR", ROOT / "backend" / "data")).res
 STORE = LocalStore(DATA_DIR / "mixam.sqlite3")
 SUPABASE = SupabaseGateway()
 PROVIDER = KaggleJobProvider()
-LEGACY_OWNER_WORKSPACE_ID: str | None = None
+OWNER_WORKSPACE_ID: str | None = None
 KAGGLE_WORKER_LOCK = threading.Lock()
 ACTIVE_JOB_STATUSES = {"queued", "preparing", "running", "retrieving"}
 
@@ -92,6 +99,50 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+def _origin_key(value: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlsplit(value)
+        scheme = parsed.scheme.casefold()
+        hostname = parsed.hostname
+        if scheme not in {"http", "https"} or not hostname:
+            return None
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+    return scheme, hostname.casefold().rstrip("."), port
+
+
+@app.middleware("http")
+async def enforce_same_site_api_requests(request: Request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+
+    fetch_site = request.headers.get("sec-fetch-site", "").casefold()
+    if fetch_site == "cross-site":
+        return JSONResponse(
+            {"detail": "Cross-site requests are not allowed."}, status_code=403
+        )
+
+    request_origin = _origin_key(str(request.base_url))
+    trusted_origins = {
+        origin
+        for origin in (
+            request_origin,
+            *(_origin_key(value) for value in allowed_origins),
+        )
+        if origin is not None
+    }
+    supplied_origin = request.headers.get("origin")
+    if supplied_origin is None:
+        supplied_origin = request.headers.get("referer")
+    if supplied_origin is not None and _origin_key(supplied_origin) not in trusted_origins:
+        return JSONResponse(
+            {"detail": "Cross-site requests are not allowed."}, status_code=403
+        )
+    return await call_next(request)
+
 
 MAX_REFERENCE_BYTES = 40 * 1024 * 1024
 MAX_REFERENCE_SECONDS = 30
@@ -217,7 +268,7 @@ def _provider_for_workspace(workspace_id: str) -> KaggleJobProvider | None:
     if credential:
         token = _decrypt_kaggle_token(credential["encrypted_token"])
     elif (
-        workspace_id == LEGACY_OWNER_WORKSPACE_ID
+        workspace_id == OWNER_WORKSPACE_ID
         and account.get("is_owner") is True
     ):
         token = os.environ.get("KAGGLE_API_TOKEN", "").strip()
@@ -295,7 +346,7 @@ def _inspect_wav(audio_bytes: bytes) -> dict[str, Any]:
 
 @app.on_event("startup")
 def initialize_passcode_workspace() -> None:
-    global LEGACY_OWNER_WORKSPACE_ID
+    global OWNER_WORKSPACE_ID
     if not SUPABASE.enabled:
         return
     try:
@@ -308,7 +359,7 @@ def initialize_passcode_workspace() -> None:
         raise RuntimeError(
             "The Phase 1 migration did not find the existing owner workspace ID."
         )
-    LEGACY_OWNER_WORKSPACE_ID = owner_account["workspace_id"]
+    OWNER_WORKSPACE_ID = owner_account["workspace_id"]
     recover_persisted_kaggle_job()
 
 def recover_persisted_kaggle_job() -> None:
@@ -395,9 +446,7 @@ def _recover_workspace_kaggle_job(
     if job is None and len(jobs) == 1:
         candidate = jobs[0]
         if candidate.get("kaggle_submission_state") in {
-            "not_started",
-            "dataset_ready",
-            "submitted",
+            "manual_preparing",
             "manual_ready",
         }:
             try:
@@ -455,31 +504,10 @@ def _recover_workspace_kaggle_job(
                 job["id"],
             )
         return
-    if submission_state == "submitted":
-        if not job.get("kaggle_kernel_ref") or not isinstance(
-            job.get("kaggle_version"), int
-        ):
-            logger.error(
-                "Job %s is marked submitted but has no exact Kaggle version; "
-                "it will not be resubmitted.",
-                job["id"],
-            )
-            return
-    elif submission_state not in {"not_started", "dataset_ready"}:
-        logger.error(
-            "Job %s has an ambiguous Kaggle submission; it will not be resubmitted.",
-            job["id"],
-        )
-        return
-
-    worker = threading.Thread(
-        target=_process_job,
-        args=(job, None),
-        kwargs={"resume": True},
-        name=f"mixam-kaggle-recovery-{job['id']}",
-        daemon=True,
+    logger.warning(
+        "Job %s uses a retired automatic Kaggle run state; leaving it unchanged.",
+        job["id"],
     )
-    worker.start()
 
 
 def _normalize_account_name(value: Any) -> str:
@@ -511,20 +539,7 @@ def _read_login_code(value: Any) -> str:
 
 
 def _session_cookie_secure(request: Request) -> bool:
-    configured = os.environ.get("MIXAM_COOKIE_SECURE")
-    local_hosts = {
-        "localhost",
-        "127.0.0.1",
-        "::1",
-        "testserver",
-    }
-    if request.url.hostname in local_hosts:
-        return configured is not None and configured.casefold() in {
-            "1",
-            "true",
-            "yes",
-        }
-    return True
+    return request.url.scheme.casefold() == "https"
 
 
 def _issue_workspace_session(
@@ -556,7 +571,9 @@ async def _authenticated_workspace_id(
     authorization: str | None = Header(default=None),
 ) -> str:
     if not SUPABASE.enabled:
-        return "local-development-user"
+        raise HTTPException(
+            status_code=503, detail="Workspace authentication is unavailable."
+        )
     token = session_cookie
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization.removeprefix("Bearer ").strip()
@@ -613,7 +630,7 @@ async def _current_owner(
         ) from exc
 
 
-async def _owner_admin_workspace_id(
+async def _owner_dashboard_workspace_id(
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     authorization: str | None = Header(default=None),
 ) -> str:
@@ -630,10 +647,10 @@ async def _owner_admin_workspace_id(
             raise HTTPException(status_code=404, detail="Not found.") from exc
         raise
     except Exception as exc:
-        logger.warning("Admin authorization check failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="Admin access is unavailable.") from exc
+        logger.warning("Owner authorization check failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Owner access is unavailable.") from exc
     if (
-        workspace_id != LEGACY_OWNER_WORKSPACE_ID
+        workspace_id != OWNER_WORKSPACE_ID
         or not account
         or account.get("is_owner") is not True
         or account.get("deleted_at")
@@ -658,7 +675,7 @@ async def access_code_login(
         name = _normalize_account_name(raw_name) if raw_name is not None else None
     except HTTPException:
         name = None
-    name_hash = _account_name_hash(name or "legacy-owner-bootstrap")
+    name_hash = _account_name_hash(name or "invalid-account-name")
     try:
         if SUPABASE.check_access_block(ip_hash) or SUPABASE.check_access_block(
             name_hash
@@ -716,7 +733,7 @@ async def owner_access_code_login(
         or not hmac.compare_digest(
             supplied_key.encode("utf-8"), expected_key.encode("utf-8")
         )
-        or not LEGACY_OWNER_WORKSPACE_ID
+        or not OWNER_WORKSPACE_ID
     ):
         raise HTTPException(status_code=404, detail="Not found.")
 
@@ -728,7 +745,7 @@ async def owner_access_code_login(
                 status_code=429,
                 detail="Too many owner sign-in attempts. Try again in 15 minutes.",
             )
-        account = SUPABASE.get_account_record(LEGACY_OWNER_WORKSPACE_ID)
+        account = SUPABASE.get_account_record(OWNER_WORKSPACE_ID)
         candidate = _read_login_code(payload.get("code"))
         if (
             not account
@@ -746,12 +763,12 @@ async def owner_access_code_login(
                     detail="Too many owner sign-in attempts. Try again in 15 minutes.",
                 )
             raise HTTPException(status_code=401, detail="The access code was not recognized.")
-        workspace = SUPABASE.get_workspace(LEGACY_OWNER_WORKSPACE_ID)
+        workspace = SUPABASE.get_workspace(OWNER_WORKSPACE_ID)
         if not workspace:
             raise HTTPException(status_code=404, detail="Not found.")
         SUPABASE.clear_access_failures(attempt_hash)
         result = _issue_workspace_session(
-            request, response, LEGACY_OWNER_WORKSPACE_ID, workspace["name"]
+            request, response, OWNER_WORKSPACE_ID, workspace["name"]
         )
         result["account"].update(
             {
@@ -808,17 +825,10 @@ async def account_signup(
         ) from exc
 
 
-@app.post("/api/auth/legacy-setup")
-async def legacy_owner_setup() -> None:
-    raise HTTPException(status_code=404, detail="Not found.")
-
-
 @app.get("/api/auth/session")
 async def current_workspace(
     workspace_id: str = Depends(_authenticated_workspace_id),
 ) -> dict[str, Any]:
-    if not SUPABASE.enabled:
-        return {"workspace": {"id": workspace_id, "name": "Local development"}}
     try:
         account = SUPABASE.get_account_record(workspace_id)
         workspace = SUPABASE.get_workspace(workspace_id)
@@ -842,6 +852,7 @@ async def current_workspace(
 
 @app.post("/api/auth/logout")
 async def access_code_logout(
+    request: Request,
     response: Response,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE),
 ) -> dict[str, bool]:
@@ -851,7 +862,13 @@ async def access_code_logout(
         except Exception as exc:
             logger.warning("Workspace session revocation failed: %s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Could not close the workspace session.") from exc
-    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    response.delete_cookie(
+        SESSION_COOKIE,
+        path="/",
+        httponly=True,
+        secure=_session_cookie_secure(request),
+        samesite="strict",
+    )
     return {"signedOut": True}
 
 
@@ -865,7 +882,7 @@ async def kaggle_account_status(
         if not account:
             raise HTTPException(status_code=401, detail="This account is unavailable.")
         server_managed = (
-            workspace_id == LEGACY_OWNER_WORKSPACE_ID
+            workspace_id == OWNER_WORKSPACE_ID
             and account.get("is_owner") is True
             and kaggle_token_configured(os.environ.get("KAGGLE_API_TOKEN", "").strip())
             and not credential
@@ -928,7 +945,7 @@ async def remove_kaggle_account(
         account = SUPABASE.get_account_record(workspace_id)
         fallback_available = bool(
             account
-            and workspace_id == LEGACY_OWNER_WORKSPACE_ID
+            and workspace_id == OWNER_WORKSPACE_ID
             and account.get("is_owner") is True
             and kaggle_token_configured(
                 os.environ.get("KAGGLE_API_TOKEN", "").strip()
@@ -963,7 +980,7 @@ async def delete_account(
         client_ip = request.client.host if request.client else "unknown"
         ip_hash = _ip_rate_limit_hash("signin", client_ip)
         name_hash = _account_name_hash(
-            account.get("display_name") or "legacy-owner-bootstrap"
+            account.get("display_name") or "Owner"
         )
         if SUPABASE.check_access_block(ip_hash) or SUPABASE.check_access_block(
             name_hash
@@ -1029,7 +1046,11 @@ async def delete_account(
             workspace_id, preserve_owner=account.get("is_owner") is True
         )
         response.delete_cookie(
-            SESSION_COOKIE, path="/", httponly=True, samesite="strict"
+            SESSION_COOKIE,
+            path="/",
+            httponly=True,
+            secure=_session_cookie_secure(request),
+            samesite="strict",
         )
         return {"deleted": True}
     except HTTPException:
@@ -1041,25 +1062,25 @@ async def delete_account(
         ) from exc
 
 
-def _safe_admin_error(value: Any) -> str | None:
+def _safe_owner_error(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return "Job failed. Details are private to the user."
 
 
-@app.get("/api/admin/overview")
-async def admin_overview(
-    admin_workspace_id: str = Depends(_owner_admin_workspace_id),
+@app.get("/api/owner/overview")
+async def owner_overview(
+    owner_workspace_id: str = Depends(_owner_dashboard_workspace_id),
 ) -> dict[str, Any]:
     try:
-        accounts = SUPABASE.list_admin_accounts()
-        voice_workspace_ids = SUPABASE.list_admin_workspace_ids("voice_profiles")
-        job_workspace_ids = SUPABASE.list_admin_workspace_ids("generation_jobs")
+        accounts = SUPABASE.list_owner_accounts()
+        voice_workspace_ids = SUPABASE.list_owner_workspace_ids("voice_profiles")
+        job_workspace_ids = SUPABASE.list_owner_workspace_ids("generation_jobs")
         credential_workspace_ids = SUPABASE.list_kaggle_credential_workspace_ids()
-        recent_jobs = SUPABASE.list_admin_recent_jobs()
+        recent_jobs = SUPABASE.list_owner_recent_jobs()
     except Exception as exc:
-        logger.warning("Admin overview failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="Admin data is unavailable.") from exc
+        logger.warning("Owner overview failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Owner data is unavailable.") from exc
 
     account_by_id = {
         account["workspace_id"]: account
@@ -1070,7 +1091,6 @@ async def admin_overview(
     job_counts = Counter(job_workspace_ids)
     users = [
         {
-            "workspaceId": account["workspace_id"],
             "name": account.get("display_name") or "Unnamed account",
             "joinedAt": account.get("created_at"),
             "lastActiveAt": account.get("last_active_at"),
@@ -1080,7 +1100,6 @@ async def admin_overview(
             ),
             "voiceCount": voice_counts[account["workspace_id"]],
             "jobCount": job_counts[account["workspace_id"]],
-            "disabled": bool(account.get("disabled_at")),
         }
         for account in accounts
         if account.get("is_owner") is not True
@@ -1094,7 +1113,7 @@ async def admin_overview(
             ),
             "status": job.get("status"),
             "phase": job.get("phase"),
-            "error": _safe_admin_error(job.get("error_message")),
+            "error": _safe_owner_error(job.get("error_message")),
             "createdAt": job.get("created_at"),
         }
         for job in recent_jobs
@@ -1109,132 +1128,6 @@ async def admin_overview(
         "users": users,
         "recentJobs": safe_jobs,
     }
-
-
-@app.post("/api/admin/users/{target_workspace_id}/status")
-async def set_admin_user_status(
-    target_workspace_id: str,
-    payload: dict[str, Any],
-    admin_workspace_id: str = Depends(_owner_admin_workspace_id),
-) -> dict[str, bool]:
-    disabled = payload.get("disabled")
-    if payload.get("confirm") is not True or not isinstance(disabled, bool):
-        raise HTTPException(
-            status_code=400,
-            detail="Confirm the account status change to continue.",
-        )
-    if target_workspace_id == admin_workspace_id:
-        raise HTTPException(status_code=404, detail="Not found.")
-    try:
-        account = SUPABASE.get_account_record(target_workspace_id)
-        if (
-            not account
-            or account.get("deleted_at")
-            or account.get("is_owner") is True
-        ):
-            raise HTTPException(status_code=404, detail="Not found.")
-        updated = SUPABASE.update_account(
-            target_workspace_id,
-            {"disabled_at": _now() if disabled else None},
-        )
-        if not updated:
-            raise HTTPException(status_code=404, detail="Not found.")
-        if disabled:
-            SUPABASE.revoke_workspace_sessions(target_workspace_id)
-        return {"disabled": disabled}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.warning("Admin account status update failed: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=503, detail="Could not update the account status."
-        ) from exc
-
-
-def _delete_workspace_for_admin(workspace_id: str) -> None:
-    active_jobs = SUPABASE.list_active_jobs(workspace_id)
-    if active_jobs:
-        raise HTTPException(
-            status_code=409,
-            detail="Resolve the user's active jobs before deleting the account.",
-        )
-    artifact_jobs = SUPABASE.list_workspace_job_artifacts(workspace_id)
-    if any(
-        job.get("kaggle_kernel_ref") or job.get("kaggle_dataset_id")
-        for job in artifact_jobs
-    ):
-        try:
-            provider = _provider_for_workspace(workspace_id)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="Could not verify the user's Kaggle connection; account data was kept.",
-            ) from exc
-        if provider is None:
-            raise HTTPException(
-                status_code=409,
-                detail="Reconnect the user's Kaggle account before deleting its private job files.",
-            )
-        try:
-            provider.delete_workspace_artifacts(artifact_jobs)
-        except KaggleJobError as exc:
-            logger.warning(
-                "Admin Kaggle cleanup failed (%s).", type(exc).__name__
-            )
-            raise HTTPException(
-                status_code=503,
-                detail="Kaggle could not remove this user's private job files; account data was kept.",
-            ) from exc
-
-    job_ids = SUPABASE.list_workspace_job_ids(workspace_id)
-    local_targets = STORE.workspace_local_paths(workspace_id)
-    local_targets.extend(DATA_DIR / "jobs" / job_id for job_id in job_ids)
-    data_root = DATA_DIR.resolve()
-    for target in local_targets:
-        resolved = target.resolve()
-        try:
-            resolved.relative_to(data_root)
-        except ValueError as exc:
-            raise RuntimeError(
-                "Account cleanup encountered a path outside the Mixam data directory."
-            ) from exc
-        if resolved.is_dir():
-            shutil.rmtree(resolved)
-        elif resolved.exists():
-            resolved.unlink()
-    STORE.delete_workspace_data(workspace_id)
-    SUPABASE.delete_workspace_data(workspace_id, preserve_owner=False)
-
-
-@app.delete("/api/admin/users/{target_workspace_id}")
-async def delete_admin_user(
-    target_workspace_id: str,
-    payload: dict[str, Any],
-    admin_workspace_id: str = Depends(_owner_admin_workspace_id),
-) -> dict[str, bool]:
-    if payload.get("confirm") is not True:
-        raise HTTPException(
-            status_code=400, detail="Confirm account deletion to continue."
-        )
-    if target_workspace_id == admin_workspace_id:
-        raise HTTPException(status_code=404, detail="Not found.")
-    try:
-        account = SUPABASE.get_account_record(target_workspace_id)
-        if (
-            not account
-            or account.get("deleted_at")
-            or account.get("is_owner") is True
-        ):
-            raise HTTPException(status_code=404, detail="Not found.")
-        _delete_workspace_for_admin(target_workspace_id)
-        return {"deleted": True}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Admin account deletion failed.")
-        raise HTTPException(
-            status_code=503, detail="Could not completely delete the account data."
-        ) from exc
 
 
 def _public_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -1603,244 +1496,6 @@ def _prepare_manual_job(
         reference_path.unlink(missing_ok=True)
 
 
-def _process_job(
-    job: dict[str, Any],
-    reference_path: Path | None = None,
-    provider: KaggleJobProvider | None = None,
-    *,
-    resume: bool = False,
-) -> None:
-    job_id = job["id"]
-    owner_id = job["owner_id"]
-    output_dir = DATA_DIR / "jobs" / job_id / "outputs"
-    run_submitted = (
-        job.get("kaggle_submission_state") in {"submitting", "submitted"}
-        or isinstance(job.get("kaggle_version"), int)
-    )
-    remote_terminal = False
-
-    def update_phase(message: str) -> None:
-        _write_job_update(
-            job_id,
-            owner_id,
-            phase=message[:500],
-        )
-
-    def update_status(status: str, message: str) -> None:
-        nonlocal run_submitted, remote_terminal
-        run_submitted = True
-        if status in {"retrieving", "failed"}:
-            remote_terminal = True
-        _write_job_update(
-            job_id,
-            owner_id,
-            status=status,
-            phase=message[:500],
-            error=None,
-        )
-
-    def dataset_created(dataset_id: str) -> None:
-        _write_job_update(
-            job_id,
-            owner_id,
-            kaggle_dataset_id=dataset_id,
-            kaggle_submission_state="dataset_ready",
-        )
-
-    def submission_started() -> None:
-        nonlocal run_submitted
-        run_submitted = True
-        _write_job_update(
-            job_id,
-            owner_id,
-            status="queued",
-            phase="Submitting the versioned Kaggle execution.",
-            kaggle_submission_state="submitting",
-        )
-
-    def run_submitted_callback(kernel_ref: str, version: int) -> None:
-        nonlocal run_submitted
-        run_submitted = True
-        job["kaggle_kernel_ref"] = kernel_ref
-        job["kaggle_version"] = version
-        _write_job_update(
-            job_id,
-            owner_id,
-            status="queued",
-            phase="Kaggle accepted the versioned execution.",
-            kaggle_kernel_ref=kernel_ref,
-            kaggle_version=version,
-            kaggle_submission_state="submitted",
-            kaggle_submitted_at=_now(),
-        )
-
-    try:
-        provider = provider or _provider_for_workspace(owner_id)
-        if provider is None:
-            raise KaggleJobError("Connect a Kaggle account before starting generation.")
-        if not resume:
-            _write_job_update(
-                job_id,
-                owner_id,
-                status="preparing",
-                phase="Preparing private Kaggle job input.",
-                error=None,
-            )
-        else:
-            update_phase("Resuming the saved Kaggle execution.")
-
-        if resume and job.get("kaggle_submission_state") == "submitted":
-            with KAGGLE_WORKER_LOCK:
-                result = provider.resume(
-                    job,
-                    output_dir,
-                    update_phase,
-                    update_status,
-                )
-            remote_terminal = True
-        else:
-            if resume and job.get("kaggle_submission_state") not in {
-                "not_started",
-                "dataset_ready",
-            }:
-                run_submitted = True
-                raise KaggleJobError(
-                    "The Kaggle submission was interrupted before its exact version "
-                    "could be saved. It will not be submitted again automatically.",
-                    run_may_be_active=True,
-                )
-            if reference_path is None:
-                profile_id = job.get("voice_profile_id")
-                profile = (
-                    SUPABASE.get_voice_profile(profile_id, owner_id)
-                    if SUPABASE.enabled and isinstance(profile_id, str)
-                    else None
-                )
-                if not profile:
-                    raise KaggleJobError(
-                        "The saved voice profile required to resume this job is unavailable."
-                    )
-                reference_path = DATA_DIR / "jobs" / job_id / "reference.wav"
-                reference_path.parent.mkdir(parents=True, exist_ok=True)
-                reference_path.write_bytes(
-                    SUPABASE.download_private_object(
-                        VOICE_BUCKET, profile["storage_path"]
-                    )
-                )
-            with KAGGLE_WORKER_LOCK:
-                result = provider.run(
-                    job,
-                    reference_path,
-                    output_dir,
-                    update_phase,
-                    existing_dataset_id=(
-                        job.get("kaggle_dataset_id")
-                        if resume and job.get("kaggle_submission_state") == "dataset_ready"
-                        else None
-                    ),
-                    on_dataset_created=dataset_created,
-                    on_submission_started=submission_started,
-                    on_submitted=run_submitted_callback,
-                    on_status=update_status,
-                )
-                remote_terminal = True
-        audio_path = DATA_DIR / "jobs" / job_id / "generated.wav"
-        audio_path.parent.mkdir(parents=True, exist_ok=True)
-        audio_path.write_bytes(result.audio_path.read_bytes())
-        metrics_json = json.dumps(result.metrics)
-        if SUPABASE.enabled:
-            audio_object_path = (
-                f"{owner_id}/{job['project_id']}/{job_id}/generated.wav"
-            )
-            SUPABASE.upload_private_object(
-                "generated-audio",
-                audio_object_path,
-                audio_path.read_bytes(),
-                "audio/wav",
-            )
-            SUPABASE.create_generated_audio(
-                {
-                    "owner_id": None,
-                    "workspace_id": owner_id,
-                    "project_id": job["project_id"],
-                    "job_id": job_id,
-                    "storage_path": audio_object_path,
-                    "format": "wav",
-                    "mime_type": "audio/wav",
-                    "duration_seconds": result.metrics.get(
-                        "audio_duration_seconds"
-                    ),
-                    "sample_rate": result.metrics.get("audio_sample_rate"),
-                    "file_size_bytes": audio_path.stat().st_size,
-                },
-                upsert=True,
-            )
-        _write_job_update(
-            job_id,
-            owner_id,
-            status="completed",
-            phase="Narration ready.",
-            output_path=str(audio_path),
-            metrics_json=metrics_json,
-            warning=result.warning,
-            error=None,
-        )
-        dataset_id = job.get("kaggle_dataset_id")
-        if isinstance(dataset_id, str) and dataset_id:
-            cleanup_warning = provider.cleanup_dataset(dataset_id)
-            if cleanup_warning:
-                _write_job_update(job_id, owner_id, warning=cleanup_warning)
-            else:
-                _write_job_update(job_id, owner_id, kaggle_dataset_id=None)
-    except Exception as exc:
-        warning = None
-        if isinstance(exc, KaggleJobError) and exc.retained_dataset_id:
-            warning = (
-                "The private Kaggle input dataset was retained because its "
-                "WAV was not confirmed saved in Mixam. Do not remove it while "
-                f"Kaggle may still be running: {exc.retained_dataset_id}"
-            )
-        elif isinstance(job.get("kaggle_dataset_id"), str):
-            warning = (
-                "The private Kaggle input dataset was retained because audio "
-                "was not confirmed in storage: "
-                f"{job['kaggle_dataset_id']}"
-            )
-        logger.exception("Generation job %s failed.", job_id)
-        try:
-            if not SUPABASE.enabled or not run_submitted or remote_terminal:
-                _write_job_update(
-                    job_id,
-                    owner_id,
-                    status="failed",
-                    phase="Generation failed.",
-                    error=str(exc)[:2000],
-                    warning=warning,
-                )
-            else:
-                _write_job_update(
-                    job_id,
-                    owner_id,
-                    phase="Kaggle is not confirmed terminal; this job remains reserved "
-                    "and can resume after a backend restart.",
-                    error=str(exc)[:2000],
-                    warning=warning,
-                )
-        except Exception:
-            logger.exception("Could not persist failure state for job %s.", job_id)
-    finally:
-        if SUPABASE.enabled and (not run_submitted or remote_terminal):
-            try:
-                SUPABASE.release_kaggle_lease(owner_id, job_id)
-            except Exception:
-                logger.exception("Could not release Kaggle lease for job %s.", job_id)
-        if reference_path is not None:
-            try:
-                reference_path.unlink(missing_ok=True)
-            except OSError:
-                logger.warning("Could not remove staged reference for job %s.", job_id)
-
-
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     token_configured = kaggle_token_configured(
@@ -2094,15 +1749,12 @@ async def create_job(
     script: str = Form(...),
     consent_to_kaggle: str = Form(...),
     owner_id: str = Depends(_current_owner),
-    mode: str = Form(default="automatic"),
 ) -> dict[str, Any]:
     if consent_to_kaggle.casefold() != "true":
         raise HTTPException(
             status_code=400,
             detail="Consent is required to send the voice sample to Kaggle for generation.",
         )
-    if mode not in {"automatic", "manual"}:
-        raise HTTPException(status_code=422, detail="Choose a supported Kaggle run mode.")
     project = (
         SUPABASE.get_project(project_id, owner_id)
         if SUPABASE.enabled
@@ -2171,14 +1823,12 @@ async def create_job(
         "script": clean_script,
         "reference_text": reference_text,
         "language": "English",
-        "kaggle_submission_state": (
-            "manual_preparing" if mode == "manual" else "not_started"
-        ),
+        "kaggle_submission_state": "manual_preparing",
         "created_at": created_at,
         "updated_at": created_at,
     }
     signed_upload_url = None
-    if mode == "manual" and SUPABASE.enabled:
+    if SUPABASE.enabled:
         try:
             signed_upload_url = SUPABASE.create_signed_upload_url(
                 "generated-audio", _manual_audio_object_path(job)
@@ -2266,12 +1916,9 @@ async def create_job(
         logger.exception("Could not persist local generation job.")
         raise HTTPException(status_code=500, detail="Could not create the generation job.") from exc
 
-    if mode == "manual":
-        background_tasks.add_task(
-            _prepare_manual_job, job, reference_path, signed_upload_url, provider
-        )
-    else:
-        background_tasks.add_task(_process_job, job, reference_path, provider)
+    background_tasks.add_task(
+        _prepare_manual_job, job, reference_path, signed_upload_url, provider
+    )
     return _public_job(job)
 
 

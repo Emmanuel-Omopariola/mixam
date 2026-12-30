@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import json
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,7 +32,6 @@ from backend.app.kaggle_provider import (
     KaggleJobError,
     KaggleNetworkError,
     KaggleJobProvider,
-    KaggleJobResult,
 )
 from backend.app import main
 from scripts import kaggle as kaggle_cli
@@ -71,6 +69,12 @@ class ApiWorkflowTests(unittest.TestCase):
         self.supabase_mode = patch.object(main.SUPABASE, "enabled", False)
         self.supabase_mode.start()
         self.addCleanup(self.supabase_mode.stop)
+        app.dependency_overrides[main._authenticated_workspace_id] = (
+            lambda: "local-development-user"
+        )
+        self.addCleanup(
+            app.dependency_overrides.pop, main._authenticated_workspace_id, None
+        )
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -153,48 +157,7 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Consent is required", response.json()["detail"])
 
-    def test_generation_job_returns_and_serves_real_wav_artifact(self) -> None:
-        project = self.client.get("/api/projects").json()[0]
-        profile = self.save_voice()
-        test_output = DATA_DIR / "test-generated.wav"
-        make_wav(test_output, 1.25)
-        self.addCleanup(lambda: test_output.unlink(missing_ok=True))
-        result = KaggleJobResult(
-            test_output,
-            {
-                "audio_duration_seconds": 1.25,
-                "audio_sample_rate": 24000,
-                "gpu_name": "NVIDIA Tesla T4",
-            },
-        )
-        with (
-            patch("backend.app.main.kaggle_token_configured", return_value=True),
-            patch.object(
-                main.PROVIDER,
-                "run",
-                return_value=result,
-            ),
-        ):
-            response = self.client.post(
-                "/api/jobs",
-                data={
-                    "project_id": project["id"],
-                    "voice_profile_id": profile["id"],
-                    "script": "A short narration.",
-                    "consent_to_kaggle": "true",
-                },
-            )
-        self.assertEqual(response.status_code, 202, response.text)
-        job = self.client.get(f"/api/jobs/{response.json()['id']}").json()
-        self.assertEqual(job["status"], "completed")
-        self.assertEqual(job["metrics"]["gpu_name"], "NVIDIA Tesla T4")
-        audio = self.client.get(job["audioUrl"])
-        self.assertEqual(audio.status_code, 200)
-        self.assertEqual(audio.headers["content-type"], "audio/wav")
-        self.assertGreater(len(audio.content), 44)
-        shutil.rmtree(DATA_DIR / "jobs" / job["id"], ignore_errors=True)
-
-    def test_manual_job_stages_without_running_and_completes_from_same_job_upload(self) -> None:
+    def test_job_creation_uses_manual_run_even_for_legacy_automatic_request(self) -> None:
         project = self.client.get("/api/projects").json()[0]
         profile = self.save_voice()
         long_script = "x" * 12_000
@@ -225,7 +188,7 @@ class ApiWorkflowTests(unittest.TestCase):
                     "voice_profile_id": profile["id"],
                     "script": long_script,
                     "consent_to_kaggle": "true",
-                    "mode": "manual",
+                    "mode": "automatic",
                 },
             )
             self.assertEqual(created.status_code, 202, created.text)
@@ -289,7 +252,6 @@ class ApiWorkflowTests(unittest.TestCase):
                     "voice_profile_id": profile["id"],
                     "script": "x" * 12_001,
                     "consent_to_kaggle": "true",
-                    "mode": "manual",
                 },
             )
 
@@ -323,7 +285,6 @@ class ApiWorkflowTests(unittest.TestCase):
                     "voice_profile_id": profile["id"],
                     "script": "Second narration.",
                     "consent_to_kaggle": "true",
-                    "mode": "manual",
                 },
             )
         self.assertEqual(response.status_code, 409, response.text)
@@ -552,10 +513,10 @@ class FakeWorkspaceSupabase:
     def list_active_jobs(self, workspace_id=None):
         return []
 
-    def list_admin_accounts(self):
+    def list_owner_accounts(self):
         return list(self.accounts.values())
 
-    def list_admin_workspace_ids(self, table):
+    def list_owner_workspace_ids(self, table):
         if table == "voice_profiles":
             return [
                 profile["workspace_id"]
@@ -571,7 +532,7 @@ class FakeWorkspaceSupabase:
     def list_kaggle_credential_workspace_ids(self):
         return set(self.credentials)
 
-    def list_admin_recent_jobs(self):
+    def list_owner_recent_jobs(self):
         return [
             {
                 "id": job["id"],
@@ -610,6 +571,63 @@ class FakeWorkspaceSupabase:
 
 
 class WorkspaceAccessTests(unittest.TestCase):
+    def test_api_fails_closed_when_supabase_is_unavailable(self) -> None:
+        with patch.object(main.SUPABASE, "enabled", False), TestClient(app) as client:
+            self.assertEqual(client.get("/api/auth/session").status_code, 503)
+            self.assertEqual(client.get("/api/projects").status_code, 503)
+
+    def test_cross_site_api_request_is_rejected(self) -> None:
+        fake_supabase = FakeWorkspaceSupabase()
+        with patch.object(main, "SUPABASE", fake_supabase), TestClient(app) as client:
+            signed_up = client.post(
+                "/api/auth/signup",
+                json={"name": "Origin Test", "code": "origin-test-code"},
+            )
+            self.assertEqual(signed_up.status_code, 200, signed_up.text)
+
+            rejected = client.post(
+                "/api/projects",
+                json={"name": "Cross-site project"},
+                headers={
+                    "Origin": "https://attacker.example",
+                    "Sec-Fetch-Site": "cross-site",
+                },
+            )
+            self.assertEqual(rejected.status_code, 403, rejected.text)
+
+            accepted = client.post(
+                "/api/projects",
+                json={"name": "Same-origin project"},
+                headers={
+                    "Origin": "http://testserver",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+
+    def test_session_cookie_tracks_https_and_logout_revokes_the_session(self) -> None:
+        for base_url, expected_secure in (
+            ("http://mixam.invalid", False),
+            ("https://mixam.invalid", True),
+        ):
+            fake_supabase = FakeWorkspaceSupabase()
+            with patch.object(main, "SUPABASE", fake_supabase):
+                with TestClient(app, base_url=base_url) as client:
+                    signed_up = client.post(
+                        "/api/auth/signup",
+                        json={"name": "Cookie Test", "code": "cookie-code-123"},
+                    )
+                    self.assertEqual(signed_up.status_code, 200, signed_up.text)
+                    cookie = signed_up.headers["set-cookie"].lower()
+                    self.assertIn("httponly", cookie)
+                    self.assertIn("samesite=strict", cookie)
+                    self.assertEqual("; secure" in cookie, expected_secure)
+                    self.assertEqual(client.get("/api/auth/session").status_code, 200)
+
+                    signed_out = client.post("/api/auth/logout")
+                    self.assertEqual(signed_out.status_code, 200, signed_out.text)
+                    self.assertEqual(client.get("/api/auth/session").status_code, 401)
+
     def test_private_owner_login_preserves_code_and_blocks_public_access(self) -> None:
         fake_supabase = FakeWorkspaceSupabase()
         original_salt = fake_supabase.owner_account["code_salt"]
@@ -689,7 +707,7 @@ class WorkspaceAccessTests(unittest.TestCase):
                 )
                 self.assertEqual(still_locked.status_code, 429)
 
-    def test_admin_is_owner_only_and_does_not_expose_private_user_content(self) -> None:
+    def test_owner_dashboard_is_owner_only_and_hides_private_user_content(self) -> None:
         fake_supabase = FakeWorkspaceSupabase()
         owner_id = fake_supabase.workspace["id"]
         voice_id = str(uuid.uuid4())
@@ -713,7 +731,7 @@ class WorkspaceAccessTests(unittest.TestCase):
                     json={"key": key, "code": fake_supabase.access_code},
                 )
                 self.assertEqual(owner_session.status_code, 200, owner_session.text)
-                overview = owner_client.get("/api/admin/overview")
+                overview = owner_client.get("/api/owner/overview")
                 self.assertEqual(overview.status_code, 200, overview.text)
                 self.assertEqual(overview.json()["totals"]["voices"], 1)
                 self.assertEqual(overview.json()["totals"]["jobs"], 1)
@@ -748,72 +766,36 @@ class WorkspaceAccessTests(unittest.TestCase):
                     404,
                 )
                 self.assertEqual(
-                    second_client.get("/api/admin/overview").status_code,
+                    second_client.get("/api/owner/overview").status_code,
                     404,
                 )
+                self.assertEqual(second_client.get("/api/admin/overview").status_code, 404)
                 second_client.close()
 
-    def test_admin_user_actions_require_confirmation_and_protect_owner(self) -> None:
+    def test_owner_dashboard_has_no_user_mutation_endpoints(self) -> None:
         fake_supabase = FakeWorkspaceSupabase()
-        owner_id = fake_supabase.workspace["id"]
         key = "e5" * 32
         with (
             patch.object(main, "SUPABASE", fake_supabase),
             patch.dict(os.environ, {main.OWNER_LINK_KEY_ENV: key}),
             TestClient(app) as owner_client,
-            TestClient(app) as user_client,
         ):
             owner_login = owner_client.post(
                 "/api/auth/owner-login",
                 json={"key": key, "code": fake_supabase.access_code},
             )
             self.assertEqual(owner_login.status_code, 200, owner_login.text)
-            user = user_client.post(
-                "/api/auth/signup",
-                json={"name": "Manageable User", "code": "user-code-123"},
-            )
-            self.assertEqual(user.status_code, 200, user.text)
-            user_id = user.json()["account"]["workspaceId"]
-
-            unconfirmed = owner_client.post(
-                f"/api/admin/users/{user_id}/status",
-                json={"disabled": True, "confirm": False},
-            )
-            self.assertEqual(unconfirmed.status_code, 400)
             self.assertEqual(
                 owner_client.post(
-                    f"/api/admin/users/{owner_id}/status",
+                    "/api/owner/users/fake-workspace/status",
                     json={"disabled": True, "confirm": True},
                 ).status_code,
                 404,
             )
-            disabled = owner_client.post(
-                f"/api/admin/users/{user_id}/status",
-                json={"disabled": True, "confirm": True},
-            )
-            self.assertEqual(disabled.status_code, 200, disabled.text)
-            self.assertEqual(user_client.get("/api/auth/session").status_code, 401)
-
             self.assertEqual(
                 owner_client.request(
                     "DELETE",
-                    f"/api/admin/users/{user_id}",
-                    json={"confirm": False},
-                ).status_code,
-                400,
-            )
-            deleted = owner_client.request(
-                "DELETE",
-                f"/api/admin/users/{user_id}",
-                json={"confirm": True},
-            )
-            self.assertEqual(deleted.status_code, 200, deleted.text)
-            self.assertEqual(fake_supabase.deleted_workspace, (user_id, False))
-            self.assertIsNone(fake_supabase.accounts[owner_id].get("deleted_at"))
-            self.assertEqual(
-                owner_client.request(
-                    "DELETE",
-                    f"/api/admin/users/{owner_id}",
+                    "/api/owner/users/fake-workspace",
                     json={"confirm": True},
                 ).status_code,
                 404,
@@ -1241,10 +1223,15 @@ class KaggleDatasetTests(unittest.TestCase):
                 provider,
                 "_run_cli",
                 return_value="Kernel version 7 successfully pushed",
-            ):
+            ) as run_cli, patch.object(
+                provider, "_verify_pulled_manual_kernel"
+            ) as verify_kernel:
                 kernel_ref, version = provider._push_job_kernel(
                     dataset_id, job, kernel_dir
                 )
+            pushed_args = run_cli.call_args.args[0]
+            self.assertIn("--no-run", pushed_args)
+            verify_kernel.assert_called_once_with(kernel_ref, kernel_dir, dataset_id)
             kernel_metadata = json.loads(
                 (kernel_dir / "kernel-metadata.json").read_text(encoding="utf-8")
             )
@@ -1417,130 +1404,6 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             json.dumps(notebook, separators=(",", ":")),
             encoding="utf-8",
         )
-
-    def _mock_cli(self, calls: list[list[str]], root: Path, output_job_id: str):
-        def run_cli(arguments: list[str]) -> str:
-            calls.append(arguments)
-            if arguments[:2] == ["kernels", "push"]:
-                return "Kernel version 12 successfully pushed."
-            if arguments[:2] == ["kernels", "status"]:
-                return "KernelWorkerStatus.COMPLETE"
-            if arguments[:2] == ["kernels", "output"]:
-                output_dir = Path(arguments[arguments.index("--path") + 1])
-                output_dir.mkdir(parents=True, exist_ok=True)
-                (output_dir / f"mixam_voice_clone_{self.job_id}.wav").write_bytes(
-                    b"mock WAV"
-                )
-                (output_dir / f"mixam_voice_clone_{self.job_id}_metrics.json").write_text(
-                    json.dumps({"job_id": output_job_id, "audio_duration_seconds": 1}),
-                    encoding="utf-8",
-                )
-            return ""
-
-        return run_cli
-
-    def test_submission_status_and_output_use_exact_saved_version(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mixam-version-test-") as temp_dir:
-            root = Path(temp_dir)
-            kernel_dir = self._mock_kernel_directory(root)
-            expected_code = (kernel_dir / "worker.ipynb").read_bytes()
-            reference_path = root / "reference.wav"
-            reference_path.write_bytes(b"mock reference")
-            calls: list[list[str]] = []
-            submitted: list[tuple[str, int]] = []
-            statuses: list[str] = []
-            with (
-                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
-                patch.object(self.provider, "_kernel_ref", return_value="owner/kernel"),
-                patch.object(
-                    self.provider,
-                    "_run_cli",
-                    side_effect=self._mock_cli(calls, root, self.job_id),
-                ),
-                patch(
-                    "backend.app.kaggle_provider.kaggle_token_configured",
-                    return_value=True,
-                ),
-            ):
-                result = self.provider.run(
-                    self.job,
-                    reference_path,
-                    root / "outputs",
-                    lambda message: None,
-                    on_submitted=lambda kernel_ref, version: submitted.append(
-                        (kernel_ref, version)
-                    ),
-                    on_status=lambda status, message: statuses.append(status),
-                )
-
-        self.assertEqual(submitted, [("owner/kernel", 12)])
-        self.assertEqual(result.metrics["job_id"], self.job_id)
-        self.assertIn(["kernels", "status", "owner/kernel/12"], calls)
-        self.assertTrue(
-            any(
-                call[:3] == ["kernels", "output", "owner/kernel/12"]
-                for call in calls
-            )
-        )
-        self.assertFalse(any(call[:2] == ["datasets", "delete"] for call in calls))
-        self.assertIn("retrieving", statuses)
-
-    def test_output_for_another_job_id_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mixam-version-mismatch-") as temp_dir:
-            root = Path(temp_dir)
-            kernel_dir = self._mock_kernel_directory(root)
-            reference_path = root / "reference.wav"
-            reference_path.write_bytes(b"mock reference")
-            calls: list[list[str]] = []
-            with (
-                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
-                patch.object(self.provider, "_kernel_ref", return_value="owner/kernel"),
-                patch.object(
-                    self.provider,
-                    "_run_cli",
-                    side_effect=self._mock_cli(calls, root, "another-job-id"),
-                ),
-                patch(
-                    "backend.app.kaggle_provider.kaggle_token_configured",
-                    return_value=True,
-                ),
-            ):
-                with self.assertRaisesRegex(KaggleJobError, "job ID does not match"):
-                    self.provider.run(
-                        self.job,
-                        reference_path,
-                        root / "outputs",
-                        lambda message: None,
-                    )
-
-    def test_resume_checks_and_downloads_saved_version_without_pushing(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mixam-resume-test-") as temp_dir:
-            root = Path(temp_dir)
-            calls: list[list[str]] = []
-            job = {
-                **self.job,
-                "kaggle_kernel_ref": "owner/kernel",
-                "kaggle_version": 7,
-                "kaggle_dataset_id": "owner/mixam-job",
-            }
-            with patch.object(
-                self.provider,
-                "_run_cli",
-                side_effect=self._mock_cli(calls, root, self.job_id),
-            ):
-                result = self.provider.resume(
-                    job, root / "outputs", lambda message: None
-                )
-
-        self.assertEqual(result.metrics["job_id"], self.job_id)
-        self.assertIn(["kernels", "status", "owner/kernel/7"], calls)
-        self.assertTrue(
-            any(
-                call[:3] == ["kernels", "output", "owner/kernel/7"]
-                for call in calls
-            )
-        )
-        self.assertFalse(any(call[:2] == ["kernels", "push"] for call in calls))
 
     def test_manual_preparation_pushes_notebook_without_starting_a_run(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mixam-manual-test-") as temp_dir:
@@ -1964,7 +1827,6 @@ class SafeStaleJobFailureTests(unittest.TestCase):
                         "Narration.",
                         "true",
                         "workspace-id",
-                        "automatic",
                     )
                 )
 
@@ -1972,7 +1834,7 @@ class SafeStaleJobFailureTests(unittest.TestCase):
 
 
 class KaggleRecoveryStartupTests(unittest.TestCase):
-    def test_startup_resumes_only_a_persisted_exact_version(self) -> None:
+    def test_retired_automatic_job_is_not_resumed_or_changed(self) -> None:
         job = {
             "id": "job-id",
             "owner_id": "workspace-id",
@@ -1995,16 +1857,15 @@ class KaggleRecoveryStartupTests(unittest.TestCase):
             def get_kaggle_lease(self, workspace_id):
                 return {"workspace_id": workspace_id, "job_id": "job-id"}
 
+        original_job = dict(job)
         with (
             patch.object(main, "SUPABASE", FakeSupabase()),
             patch("backend.app.main.threading.Thread") as thread,
         ):
             main.recover_persisted_kaggle_job()
 
-        thread.assert_called_once()
-        self.assertEqual(thread.call_args.kwargs["kwargs"], {"resume": True})
-        self.assertEqual(thread.call_args.kwargs["args"], (job, None))
-        thread.return_value.start.assert_called_once_with()
+        thread.assert_not_called()
+        self.assertEqual(job, original_job)
 
     def test_ambiguous_submission_is_never_started_again(self) -> None:
         job = {

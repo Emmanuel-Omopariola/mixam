@@ -4,6 +4,10 @@
 owner-link.txt
 supabase/.temp/
 frontend/dist/
+backup/
+backups/
+*.bak
+*.backup
 
 # Python
 .venv/

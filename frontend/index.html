@@ -18,7 +18,7 @@
         <a class="brand wordmark" href="/studio" aria-label="MIXAM studio">MIXAM</a>
         <div class="topbar-right">
           <span id="workspace-badge" class="workspace-badge"><span class="status-dot"></span> CONNECTING</span>
-          <a id="admin-link" class="quiet-button hidden" href="/admin">Admin</a>
+          <a id="owner-link" class="quiet-button hidden" href="/owner">Owner</a>
           <button id="sign-out-button" class="quiet-button hidden" type="button">Sign out</button>
           <div id="workspace-avatar" class="avatar" aria-label="Your workspace">M</div>
         </div>
@@ -103,7 +103,7 @@
           <nav class="studio-steps" aria-label="Studio steps">
             <a href="#voice-profile-select"><span>01</span> Voice</a>
             <a href="#script-input"><span>02</span> Script</a>
-            <a href="#generation-mode"><span>03</span> Run</a>
+            <a href="#generate-button"><span>03</span> Run</a>
             <a href="#jobs-title"><span>04</span> Listen</a>
           </nav>
           <section class="studio-card" aria-labelledby="studio-title">
@@ -208,12 +208,7 @@
               <textarea id="script-input" name="script" rows="5" maxlength="12000" placeholder="Type the words you want to hear in your voice…" required></textarea>
               <div class="script-progress" aria-hidden="true"><span id="script-progress-bar"></span></div>
 
-              <label class="project-label" for="generation-mode">Kaggle run mode</label>
-              <select id="generation-mode" name="mode" class="project-select">
-                <option value="manual" selected>Manual Run All — I start Kaggle</option>
-                <option value="automatic">Automatic — backend starts Kaggle</option>
-              </select>
-              <p id="mode-help" class="mode-help">Mixam prepares a private job without starting a run. Open Kaggle, click Run All, then return here. You can upload the WAV to this job if automatic upload fails.</p>
+              <p class="mode-help">Mixam prepares a private Kaggle job without starting it. Open Kaggle, choose Run All, then return here to upload your WAV.</p>
               <label class="consent-check" for="consent-to-kaggle">
                 <input id="consent-to-kaggle" type="checkbox" required />
                 <span>I have permission to use this voice and agree to send its sample and script to my private Kaggle account for this job.</span>
@@ -258,62 +253,62 @@
         </footer>
         </div>
 
-        <section id="admin-panel" class="admin-panel hidden" aria-labelledby="admin-title">
-          <aside class="admin-sidebar">
-            <a class="admin-brand wordmark" href="/studio" aria-label="MIXAM studio">MIXAM</a>
-            <nav class="admin-menu" aria-label="Admin menu">
-              <a data-admin-nav="overview" href="/admin">Overview</a>
-              <a data-admin-nav="users" href="/admin/users">Users</a>
-              <a data-admin-nav="jobs" href="/admin/jobs">Jobs</a>
-              <a data-admin-nav="studio" href="/studio">My studio</a>
+        <section id="owner-panel" class="owner-panel hidden" aria-labelledby="owner-title">
+          <aside class="owner-sidebar">
+            <a class="owner-brand wordmark" href="/studio" aria-label="MIXAM studio">MIXAM</a>
+            <nav class="owner-menu" aria-label="Owner menu">
+              <a data-owner-nav="overview" href="/owner">Overview</a>
+              <a data-owner-nav="users" href="/owner/users">Users</a>
+              <a data-owner-nav="jobs" href="/owner/jobs">Jobs</a>
+              <a data-owner-nav="studio" href="/studio">Studio</a>
             </nav>
-            <button id="admin-sign-out-button" class="button button-ghost" type="button">Sign out</button>
+            <button id="owner-sign-out-button" class="button button-ghost" type="button">Sign out</button>
           </aside>
-          <div class="admin-content">
-            <header class="admin-heading">
+          <div class="owner-content">
+            <header class="owner-heading">
               <div>
-                <p class="eyebrow">PRIVATE CONTROL ROOM</p>
-                <h1 id="admin-title">Overview</h1>
+                <p class="eyebrow">PRIVATE OWNER AREA</p>
+                <h1 id="owner-title">Overview</h1>
                 <p class="welcome-copy">Workspace totals and account controls. User voice audio and scripts are not shown here.</p>
               </div>
             </header>
-            <div id="admin-error" class="form-error hidden" role="alert"></div>
-            <div id="admin-overview-view">
-              <div id="admin-totals" class="admin-totals" aria-live="polite"></div>
-              <section class="admin-card" aria-labelledby="admin-overview-activity-title">
+            <div id="owner-error" class="form-error hidden" role="alert"></div>
+            <div id="owner-overview-view">
+              <div id="owner-totals" class="owner-totals" aria-live="polite"></div>
+              <section class="owner-card" aria-labelledby="owner-overview-activity-title">
                 <div class="card-heading">
                   <div>
                     <div class="section-kicker">RECENT ACTIVITY</div>
-                    <h2 id="admin-overview-activity-title">Recent job errors</h2>
+                    <h2 id="owner-overview-activity-title">Recent job errors</h2>
                   </div>
                 </div>
-                <div id="admin-overview-activity" class="admin-recent-jobs"></div>
+                <div id="owner-overview-activity" class="owner-recent-jobs"></div>
               </section>
             </div>
-            <section id="admin-users-view" class="admin-card hidden" aria-labelledby="admin-users-title">
+            <section id="owner-users-view" class="owner-card hidden" aria-labelledby="owner-users-title">
               <div class="card-heading">
                 <div>
                   <div class="section-kicker">ACCOUNTS</div>
-                  <h2 id="admin-users-title">Users</h2>
+                  <h2 id="owner-users-title">Users</h2>
                 </div>
               </div>
-              <div class="admin-table-wrap">
-                <table class="admin-table">
+              <div class="owner-table-wrap">
+                <table class="owner-table">
                   <thead>
-                    <tr><th>Name</th><th>Joined</th><th>Last active</th><th>Kaggle</th><th>Voices</th><th>Jobs</th><th>Status</th><th>Actions</th></tr>
+                    <tr><th>Name</th><th>Joined</th><th>Last active</th><th>Kaggle</th><th>Voices</th><th>Jobs</th></tr>
                   </thead>
-                  <tbody id="admin-users-body"></tbody>
+                  <tbody id="owner-users-body"></tbody>
                 </table>
               </div>
             </section>
-            <section id="admin-jobs-view" class="admin-card hidden" aria-labelledby="admin-jobs-title">
+            <section id="owner-jobs-view" class="owner-card hidden" aria-labelledby="owner-jobs-title">
               <div class="card-heading">
                 <div>
                   <div class="section-kicker">RECENT ACTIVITY</div>
-                  <h2 id="admin-jobs-title">Recent jobs</h2>
+                  <h2 id="owner-jobs-title">Recent jobs</h2>
                 </div>
               </div>
-              <div id="admin-recent-jobs" class="admin-recent-jobs"></div>
+              <div id="owner-recent-jobs" class="owner-recent-jobs"></div>
             </section>
           </div>
         </section>
