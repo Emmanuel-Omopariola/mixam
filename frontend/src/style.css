@@ -1102,6 +1102,12 @@ textarea:focus, .project-select:focus { border-color: #7a8c4d; outline: 1px soli
   color: #fff;
 }
 
+#app.auth-pending .mobile-nav,
+#app.workspace-locked .mobile-nav,
+#app.owner-open .mobile-nav {
+  display: none !important;
+}
+
 #app.auth-pending .shell,
 #app.workspace-locked .shell {
   width: 100%;
