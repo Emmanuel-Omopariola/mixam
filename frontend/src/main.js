@@ -35,6 +35,7 @@ const elements = {
   avatar: $("#workspace-avatar"),
   ownerLink: $("#owner-link"),
   signOut: $("#sign-out-button"),
+  routeLoading: $("#route-loading"),
   authPanel: $("#auth-panel"),
   authForm: $("#auth-form"),
   authName: $("#auth-name"),
@@ -445,6 +446,7 @@ async function signUp() {
 }
 
 async function openWorkspace(session) {
+  elements.routeLoading.classList.add("hidden");
   state.workspace = session.workspace;
   state.account = session.account || null;
   if (state.account?.isOwner) {
@@ -559,6 +561,7 @@ function formatOwnerDate(value) {
 }
 
 function showNotFound(message = "") {
+  elements.routeLoading.classList.add("hidden");
   elements.app.dataset.route = "not-found";
   elements.app.classList.remove(
     "auth-pending",
@@ -1391,6 +1394,7 @@ window.addEventListener("beforeunload", () => {
 });
 
 function showAuthRoute(ownerRoute = false) {
+  elements.routeLoading.classList.add("hidden");
   elements.app.dataset.route = ownerRoute ? "owner" : "login";
   elements.app.classList.add("auth-pending", "workspace-locked");
   elements.app.classList.remove("studio-open", "owner-open");
@@ -1438,19 +1442,13 @@ async function initialize() {
   resolveRoute();
   setupRouteCustomSelects();
   if (isLandingRoute) {
+    elements.routeLoading.classList.add("hidden");
     elements.app.dataset.route = "landing";
     return;
   }
   try {
     await loadConfig();
     if (isLoginRoute) {
-      if (state.config.supabase.enabled) {
-        const session = await getCurrentSession();
-        if (session) {
-          window.location.replace(session.account?.isOwner ? "/owner" : "/studio");
-          return;
-        }
-      }
       showAuthRoute(false);
       return;
     }
@@ -1459,29 +1457,25 @@ async function initialize() {
         showNotFound();
         return;
       }
+      if (ownerLinkKey) {
+        showAuthRoute(true);
+        return;
+      }
       const session = await getCurrentSession();
       if (session) {
         if (session.account?.isOwner === true) {
-          if (window.location.hash) {
-            window.history.replaceState(null, "", "/owner");
-            ownerLinkKey = "";
-          }
           await openWorkspace(session);
         } else {
           showNotFound();
         }
         return;
       }
-      if (!ownerLinkKey) {
-        const ownerSessionEnded =
-          sessionStorage.getItem(OWNER_SESSION_MARKER) !== null;
-        sessionStorage.removeItem(OWNER_SESSION_MARKER);
-        showNotFound(
-          ownerSessionEnded ? "Open your private link to sign in again." : "",
-        );
-        return;
-      }
-      showAuthRoute(true);
+      const ownerSessionEnded =
+        sessionStorage.getItem(OWNER_SESSION_MARKER) !== null;
+      sessionStorage.removeItem(OWNER_SESSION_MARKER);
+      showNotFound(
+        ownerSessionEnded ? "Open your private link to sign in again." : "",
+      );
       return;
     }
     if (isStudioRoute) {
@@ -1492,10 +1486,6 @@ async function initialize() {
       const session = await getCurrentSession();
       if (!session) {
         window.location.replace("/login");
-        return;
-      }
-      if (session.account?.isOwner === true) {
-        window.location.replace("/owner");
         return;
       }
       elements.app.dataset.route = "studio";
