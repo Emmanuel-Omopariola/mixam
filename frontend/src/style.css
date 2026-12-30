@@ -599,6 +599,32 @@ textarea:focus, .project-select:focus { border-color: #7a8c4d; outline: 1px soli
   font-size: 13px;
 }
 
+#app.studio-open #owner-link:not(.hidden) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: #1a2ffb;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  transition: background-color .15s ease, transform .15s ease;
+}
+
+#app.studio-open #owner-link:not(.hidden):hover {
+  background: #1425d6;
+  transform: translateY(-1px);
+}
+
+#app.studio-open #owner-link:not(.hidden):focus-visible {
+  outline: 3px solid #1a2ffb;
+  outline-offset: 3px;
+}
+
 #app.studio-open .quiet-button:hover {
   background: #d7d9e5;
 }

@@ -1,6 +1,8 @@
 import * as lame from "@breezystack/lamejs";
 import "./style.css";
 
+document.documentElement.classList.add("app-styles-ready");
+
 const $ = (selector) => document.querySelector(selector);
 const MAX_SCRIPT_CHARACTERS = 12000;
 const OWNER_SESSION_MARKER = "mixam-owner-session";
