@@ -1494,6 +1494,10 @@ async function initialize() {
         window.location.replace("/login");
         return;
       }
+      if (session.account?.isOwner === true) {
+        window.location.replace("/owner");
+        return;
+      }
       elements.app.dataset.route = "studio";
       await openWorkspace(session);
       return;
