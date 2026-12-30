@@ -1,0 +1,3 @@
+# Official Kaggle CLI. 2.2.6 is the version verified against current
+# documentation for KAGGLE_API_TOKEN authentication.
+kaggle>=2.2.6,<3

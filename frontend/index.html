@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F0F1FA" />
+    <meta
+      name="description"
+      content="Create downloadable voice narration in your own voice with Mixam."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>MIXAM</title>
+  </head>
+  <body>
+    <div id="app" class="auth-pending">
+      <div id="landing-root"></div>
+      <header class="topbar">
+        <a class="brand wordmark" href="/studio" aria-label="MIXAM studio">MIXAM</a>
+        <div class="topbar-right">
+          <span id="workspace-badge" class="workspace-badge"><span class="status-dot"></span> CONNECTING</span>
+          <a id="admin-link" class="quiet-button hidden" href="/admin">Admin</a>
+          <button id="sign-out-button" class="quiet-button hidden" type="button">Sign out</button>
+          <div id="workspace-avatar" class="avatar" aria-label="Your workspace">M</div>
+        </div>
+      </header>
+
+      <main>
+        
+
+        <div id="studio-shell" class="shell">
+
+        <section class="welcome-row">
+          <div>
+            <p class="eyebrow">VOICE STUDIO <span class="eyebrow-line"></span> QWEN3 &middot; 0.6B BASE</p>
+            <h1>Make it sound like <span>you.</span></h1>
+            <p class="welcome-copy">Your voice, your words. Create a short narration and make it yours.</p>
+          </div>
+          <div class="provider-note">
+            <span class="provider-icon" aria-hidden="true">&#8599;</span>
+            <span><strong>On-demand GPU</strong><small>Runs privately on Kaggle</small></span>
+          </div>
+        </section>
+
+        <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
+          <video class="auth-video" src="/media/mixam-hero.mp4" poster="/media/mixam-hero-poster.jpg" muted autoplay loop playsinline aria-hidden="true"></video>
+          <div>
+            <p class="eyebrow">PRIVATE WORKSPACE</p>
+            <span class="auth-brand wordmark" aria-label="MIXAM">MIXAM</span>
+            <h2 id="auth-title">Enter the studio</h2>
+            <p>Unlock your private voice studio.</p>
+          </div>
+          <form id="auth-form" class="auth-form">
+            <label class="auth-name-label" for="auth-name">Account name</label>
+            <input id="auth-name" type="text" autocomplete="username" maxlength="32" />
+            <label class="access-code-label" for="auth-code">Access code</label>
+            <input id="auth-code" type="password" autocomplete="current-password" required maxlength="128" />
+            <button id="auth-submit" class="button button-primary" type="submit">Sign in</button>
+            <button id="auth-mode-toggle" class="auth-mode-toggle" type="button">Create an account</button>
+            <p id="auth-error" class="field-error" role="alert"></p>
+            <a class="auth-home" href="/">Back to home</a>
+          </form>
+          <form id="owner-auth-form" class="auth-form hidden">
+            <label for="owner-auth-code">Access code</label>
+            <input id="owner-auth-code" type="password" autocomplete="current-password" required maxlength="128" />
+            <button id="owner-auth-submit" class="button button-primary" type="submit">Sign in</button>
+            <p id="owner-auth-error" class="field-error" role="alert"></p>
+          </form>
+        </section>
+
+        <section id="kaggle-settings" class="studio-card account-card hidden" aria-labelledby="kaggle-settings-title">
+          <div class="card-heading">
+            <div>
+              <div class="section-kicker">ACCOUNT SETTINGS</div>
+              <h2 id="kaggle-settings-title">Connect your Kaggle account</h2>
+            </div>
+            <span id="kaggle-connection-status" class="model-tag">NOT CONNECTED</span>
+          </div>
+          <p class="account-settings-copy">Your private token is encrypted by Mixam and is never shown again. Each job runs with only your Kaggle credentials.</p>
+          <form id="kaggle-token-form" class="account-form">
+            <label for="kaggle-token">Kaggle API token</label>
+            <input id="kaggle-token" class="text-input" type="password" autocomplete="new-password" placeholder="KGAT_…" maxlength="4096" required />
+            <div class="account-form-actions">
+              <button id="connect-kaggle-button" class="button button-primary" type="submit">Verify and connect</button>
+              <button id="remove-kaggle-button" class="button button-ghost hidden" type="button">Remove token</button>
+              <a class="account-guide-link" href="/guide" target="_blank" rel="noreferrer">Read the setup guide</a>
+              <a class="account-guide-link" href="https://www.kaggle.com/settings/api" target="_blank" rel="noreferrer">Get a Kaggle API token</a>
+            </div>
+            <p id="kaggle-token-error" class="field-error" role="alert"></p>
+          </form>
+          <div class="account-danger-zone">
+            <button id="delete-account-toggle" class="button button-ghost" type="button">Delete account</button>
+            <form id="delete-account-form" class="account-form hidden">
+              <label for="delete-account-code">Enter your access code to confirm</label>
+              <input id="delete-account-code" class="text-input" type="password" autocomplete="current-password" required maxlength="128" />
+              <label class="delete-confirm-label"><input id="delete-account-confirm" type="checkbox" required /> I understand this permanently deletes my Mixam voices, audio and account data.</label>
+              <button id="delete-account-submit" class="button button-danger" type="submit">Permanently delete account</button>
+              <p id="delete-account-error" class="field-error" role="alert"></p>
+            </form>
+          </div>
+        </section>
+
+        <div class="dashboard-grid">
+          <nav class="studio-steps" aria-label="Studio steps">
+            <a href="#voice-profile-select"><span>01</span> Voice</a>
+            <a href="#script-input"><span>02</span> Script</a>
+            <a href="#generation-mode"><span>03</span> Run</a>
+            <a href="#jobs-title"><span>04</span> Listen</a>
+          </nav>
+          <section class="studio-card" aria-labelledby="studio-title">
+            <div class="card-heading">
+              <div>
+                <div class="section-kicker"><span class="step-number">01</span> NEW CREATION</div>
+                <h2 id="studio-title">Build your narration</h2>
+              </div>
+              <span class="model-tag"><span class="tag-dot"></span> VOICE CLONE</span>
+            </div>
+
+            <form id="generation-form">
+              <label class="project-label" for="project-select">Project</label>
+              <select id="project-select" name="project_id" class="project-select" required>
+                <option value="">Loading projects…</option>
+              </select>
+
+              <div class="field-heading voice-library-heading">
+                <div>
+                  <label for="voice-profile-select">Your voice library</label>
+                  <p>Save a voice once and use it for future narrations.</p>
+                </div>
+                <span id="voice-count" class="field-index">0 SAVED</span>
+              </div>
+              <div class="voice-picker-row">
+                <select id="voice-profile-select" class="project-select" required>
+                  <option value="">Loading voice library…</option>
+                </select>
+                <button id="add-voice-toggle" class="button button-ghost add-voice-button" type="button">+ Add voice</button>
+              </div>
+              <div id="selected-voice-details" class="selected-voice-details hidden">
+                <div class="file-badge" aria-hidden="true">WAV</div>
+                <div class="voice-file-details">
+                  <strong id="selected-voice-name"></strong>
+                  <span id="selected-voice-meta"></span>
+                </div>
+                <button id="delete-voice-button" class="icon-button" type="button" aria-label="Delete saved voice profile">×</button>
+                <audio id="saved-voice-player" controls preload="none"></audio>
+                <p id="selected-voice-transcript" class="selected-voice-transcript"></p>
+              </div>
+
+              <div id="voice-add-panel" class="voice-add-panel hidden">
+                <div class="field-heading">
+                  <div>
+                    <label for="reference-input">Add a voice profile</label>
+                    <p>A clear 2–30 second recording works best.</p>
+                  </div>
+                  <span class="field-index">WAV · PRIVATE</span>
+                </div>
+                <div class="voice-panel">
+                  <div id="voice-empty" class="voice-empty">
+                    <div class="waveform-icon" aria-hidden="true">
+                      <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                    <strong>Give Mixam your voice</strong>
+                    <p>Speak naturally in a quiet space. WAV audio only, up to 40 MB.</p>
+                    <div class="voice-actions">
+                      <button id="record-button" class="button button-secondary" type="button">
+                        <span class="record-icon"></span> Record voice
+                      </button>
+                      <button id="upload-button" class="button button-ghost" type="button">
+                        Upload WAV <span aria-hidden="true">↑</span>
+                      </button>
+                    </div>
+                    <input id="reference-input" class="visually-hidden" type="file" accept=".wav,audio/wav,audio/x-wav" />
+                  </div>
+                  <div id="voice-selected" class="voice-selected hidden">
+                    <div class="file-badge" aria-hidden="true">WAV</div>
+                    <div class="voice-file-details">
+                      <strong id="voice-filename"></strong>
+                      <span id="voice-file-meta"></span>
+                    </div>
+                    <button id="remove-voice-button" class="icon-button" type="button" aria-label="Remove unsaved voice sample">×</button>
+                    <audio id="reference-player" controls preload="metadata"></audio>
+                  </div>
+                  <div id="recording-indicator" class="recording-indicator hidden">
+                    <span class="recording-pulse"></span><span>Recording</span>
+                    <time id="recording-time">00:00</time>
+                    <button id="stop-record-button" class="button button-stop" type="button">Stop recording</button>
+                  </div>
+                </div>
+                <label class="project-label voice-name-label" for="voice-name">Voice name</label>
+                <input id="voice-name" class="text-input" maxlength="100" placeholder="e.g. My narration voice" />
+                <label class="textarea-label" for="reference-text">
+                  Voice sample transcript <span>Enter the exact words spoken.</span>
+                </label>
+                <textarea id="reference-text" name="reference_text" rows="2" maxlength="2000" placeholder="Write the exact words spoken in your voice sample…"></textarea>
+                <div id="voice-save-error" class="form-error hidden" role="alert"></div>
+                <div class="voice-save-row">
+                  <span class="privacy-caption"><span class="lock-icon" aria-hidden="true">⌑</span> Saved privately to this workspace.</span>
+                  <button id="save-voice-button" class="button button-primary save-voice-button" type="button" disabled>Save voice profile</button>
+                </div>
+              </div>
+
+              <div class="field-heading script-heading">
+                <div>
+                  <label for="script-input">Your narration script</label>
+                  <p>Long scripts are split at sentence ends into manageable parts.</p>
+                </div>
+                <span id="script-count" class="field-index">0 / 12,000</span>
+              </div>
+              <textarea id="script-input" name="script" rows="5" maxlength="12000" placeholder="Type the words you want to hear in your voice…" required></textarea>
+              <div class="script-progress" aria-hidden="true"><span id="script-progress-bar"></span></div>
+
+              <label class="project-label" for="generation-mode">Kaggle run mode</label>
+              <select id="generation-mode" name="mode" class="project-select">
+                <option value="manual" selected>Manual Run All — I start Kaggle</option>
+                <option value="automatic">Automatic — backend starts Kaggle</option>
+              </select>
+              <p id="mode-help" class="mode-help">Mixam prepares a private job without starting a run. Open Kaggle, click Run All, then return here. You can upload the WAV to this job if automatic upload fails.</p>
+              <label class="consent-check" for="consent-to-kaggle">
+                <input id="consent-to-kaggle" type="checkbox" required />
+                <span>I have permission to use this voice and agree to send its sample and script to my private Kaggle account for this job.</span>
+              </label>
+
+              <div id="form-error" class="form-error hidden" role="alert"></div>
+              <div class="submit-row">
+                <p class="privacy-caption"><span class="lock-icon" aria-hidden="true">⌑</span> Private by default. Temporary Kaggle copy is removed after a confirmed run.</p>
+                <button id="generate-button" class="button button-primary generate-button" type="submit">
+                  <span class="generate-symbol" aria-hidden="true">✳</span>
+                  <span>Generate voice</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <aside class="side-column">
+            <section class="jobs-card" aria-labelledby="jobs-title">
+              <div class="card-heading jobs-heading">
+                <div>
+                  <div class="section-kicker"><span class="step-number">02</span> YOUR OUTPUTS</div>
+                  <h2 id="jobs-title">Recent creations</h2>
+                </div>
+                <span id="job-total" class="job-total">—</span>
+              </div>
+              <div id="jobs-list" class="jobs-list">
+                <div class="empty-jobs">
+                  <div class="empty-wave" aria-hidden="true">〰</div>
+                  <strong>Your first take is waiting.</strong>
+                  <p>Generated narrations will show up here, ready to preview and download.</p>
+                </div>
+              </div>
+            </section>
+
+          </aside>
+        </div>
+
+        <footer class="page-footer">
+          <span>© MIXAM · A VOICE STUDIO FOR YOUR WORDS</span>
+          <span id="footer-status">Checking worker availability…</span>
+        </footer>
+        </div>
+
+        <section id="admin-panel" class="admin-panel hidden" aria-labelledby="admin-title">
+          <aside class="admin-sidebar">
+            <a class="admin-brand wordmark" href="/studio" aria-label="MIXAM studio">MIXAM</a>
+            <nav class="admin-menu" aria-label="Admin menu">
+              <a data-admin-nav="overview" href="/admin">Overview</a>
+              <a data-admin-nav="users" href="/admin/users">Users</a>
+              <a data-admin-nav="jobs" href="/admin/jobs">Jobs</a>
+              <a data-admin-nav="studio" href="/studio">My studio</a>
+            </nav>
+            <button id="admin-sign-out-button" class="button button-ghost" type="button">Sign out</button>
+          </aside>
+          <div class="admin-content">
+            <header class="admin-heading">
+              <div>
+                <p class="eyebrow">PRIVATE CONTROL ROOM</p>
+                <h1 id="admin-title">Overview</h1>
+                <p class="welcome-copy">Workspace totals and account controls. User voice audio and scripts are not shown here.</p>
+              </div>
+            </header>
+            <div id="admin-error" class="form-error hidden" role="alert"></div>
+            <div id="admin-overview-view">
+              <div id="admin-totals" class="admin-totals" aria-live="polite"></div>
+              <section class="admin-card" aria-labelledby="admin-overview-activity-title">
+                <div class="card-heading">
+                  <div>
+                    <div class="section-kicker">RECENT ACTIVITY</div>
+                    <h2 id="admin-overview-activity-title">Recent job errors</h2>
+                  </div>
+                </div>
+                <div id="admin-overview-activity" class="admin-recent-jobs"></div>
+              </section>
+            </div>
+            <section id="admin-users-view" class="admin-card hidden" aria-labelledby="admin-users-title">
+              <div class="card-heading">
+                <div>
+                  <div class="section-kicker">ACCOUNTS</div>
+                  <h2 id="admin-users-title">Users</h2>
+                </div>
+              </div>
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr><th>Name</th><th>Joined</th><th>Last active</th><th>Kaggle</th><th>Voices</th><th>Jobs</th><th>Status</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody id="admin-users-body"></tbody>
+                </table>
+              </div>
+            </section>
+            <section id="admin-jobs-view" class="admin-card hidden" aria-labelledby="admin-jobs-title">
+              <div class="card-heading">
+                <div>
+                  <div class="section-kicker">RECENT ACTIVITY</div>
+                  <h2 id="admin-jobs-title">Recent jobs</h2>
+                </div>
+              </div>
+              <div id="admin-recent-jobs" class="admin-recent-jobs"></div>
+            </section>
+          </div>
+        </section>
+        <section id="not-found-panel" class="shell not-found-panel hidden">
+          <p class="eyebrow">404</p>
+          <h1>Page not found</h1>
+          <p>This page is unavailable.</p>
+        </section>
+      </main>
+      <nav class="mobile-nav" aria-label="Studio navigation">
+        <a href="#studio-title">Create</a>
+        <a href="#jobs-title">Outputs</a>
+      </nav>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="/src/landing-entry.jsx"></script>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

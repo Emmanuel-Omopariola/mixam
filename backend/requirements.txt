@@ -1,0 +1,7 @@
+fastapi>=0.115,<1
+httpx>=0.27,<1
+python-multipart>=0.0.9,<1
+uvicorn[standard]>=0.30,<1
+argon2-cffi>=23.1,<26
+cryptography>=42,<47
+kaggle>=2.2.6,<3

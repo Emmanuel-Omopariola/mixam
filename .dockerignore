@@ -1,0 +1,12 @@
+.env
+.env.*
+owner-link.txt
+supabase/.temp
+frontend/dist
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+backend/data
+frontend/node_modules
