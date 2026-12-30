@@ -14,8 +14,10 @@ import threading
 import unicodedata
 import uuid
 import wave
-import httpx
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.fernet import Fernet, InvalidToken
@@ -566,7 +568,8 @@ def _issue_workspace_session(
     }
 
 
-async def _authenticated_workspace_id(
+def _authenticated_workspace_id(
+    request: Request,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     authorization: str | None = Header(default=None),
 ) -> str:
@@ -597,6 +600,7 @@ async def _authenticated_workspace_id(
                 status_code=401,
                 detail="Your account is unavailable. Contact the workspace owner.",
             )
+        request.state.mixam_account = account
         SUPABASE.touch_account_activity(workspace_id, _now())
         return workspace_id
     except HTTPException:
@@ -606,13 +610,14 @@ async def _authenticated_workspace_id(
         raise HTTPException(status_code=503, detail="Workspace authentication is unavailable.") from exc
 
 
-async def _current_owner(
+def _current_owner(
+    request: Request,
     workspace_id: str = Depends(_authenticated_workspace_id),
 ) -> str:
     if not SUPABASE.enabled:
         return workspace_id
     try:
-        account = SUPABASE.get_account_record(workspace_id)
+        account = request.state.mixam_account
         if not account or account.get("deleted_at"):
             raise HTTPException(status_code=401, detail="This account is no longer available.")
         if account.get("setup_required"):
@@ -630,18 +635,20 @@ async def _current_owner(
         ) from exc
 
 
-async def _owner_dashboard_workspace_id(
+def _owner_dashboard_workspace_id(
+    request: Request,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     authorization: str | None = Header(default=None),
 ) -> str:
     if not SUPABASE.enabled:
         raise HTTPException(status_code=404, detail="Not found.")
     try:
-        workspace_id = await _authenticated_workspace_id(
+        workspace_id = _authenticated_workspace_id(
+            request=request,
             session_cookie=session_cookie,
             authorization=authorization,
         )
-        account = SUPABASE.get_account_record(workspace_id)
+        account = request.state.mixam_account
     except HTTPException as exc:
         if exc.status_code in {401, 403}:
             raise HTTPException(status_code=404, detail="Not found.") from exc
@@ -1069,15 +1076,27 @@ def _safe_owner_error(value: Any) -> str | None:
 
 
 @app.get("/api/owner/overview")
-async def owner_overview(
+def owner_overview(
     owner_workspace_id: str = Depends(_owner_dashboard_workspace_id),
 ) -> dict[str, Any]:
     try:
-        accounts = SUPABASE.list_owner_accounts()
-        voice_workspace_ids = SUPABASE.list_owner_workspace_ids("voice_profiles")
-        job_workspace_ids = SUPABASE.list_owner_workspace_ids("generation_jobs")
-        credential_workspace_ids = SUPABASE.list_kaggle_credential_workspace_ids()
-        recent_jobs = SUPABASE.list_owner_recent_jobs()
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            accounts_future = executor.submit(SUPABASE.list_owner_accounts)
+            voice_ids_future = executor.submit(
+                SUPABASE.list_owner_workspace_ids, "voice_profiles"
+            )
+            job_ids_future = executor.submit(
+                SUPABASE.list_owner_workspace_ids, "generation_jobs"
+            )
+            credential_ids_future = executor.submit(
+                SUPABASE.list_kaggle_credential_workspace_ids
+            )
+            recent_jobs_future = executor.submit(SUPABASE.list_owner_recent_jobs)
+            accounts = accounts_future.result()
+            voice_workspace_ids = voice_ids_future.result()
+            job_workspace_ids = job_ids_future.result()
+            credential_workspace_ids = credential_ids_future.result()
+            recent_jobs = recent_jobs_future.result()
     except Exception as exc:
         logger.warning("Owner overview failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Owner data is unavailable.") from exc

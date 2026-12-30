@@ -5,6 +5,7 @@ import os
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
 import wave
 import uuid
@@ -771,6 +772,39 @@ class WorkspaceAccessTests(unittest.TestCase):
                 )
                 self.assertEqual(second_client.get("/api/admin/overview").status_code, 404)
                 second_client.close()
+
+    def test_owner_dashboard_loads_independent_data_sources_concurrently(self) -> None:
+        fake_supabase = FakeWorkspaceSupabase()
+        barrier = threading.Barrier(5)
+        read_methods = (
+            "list_owner_accounts",
+            "list_owner_workspace_ids",
+            "list_kaggle_credential_workspace_ids",
+            "list_owner_recent_jobs",
+        )
+        for method_name in read_methods:
+            original = getattr(fake_supabase, method_name)
+
+            def wait_for_all_reads(*args, original=original):
+                barrier.wait(timeout=5)
+                return original(*args)
+
+            setattr(fake_supabase, method_name, wait_for_all_reads)
+
+        key = "d4" * 32
+        with (
+            patch.object(main, "SUPABASE", fake_supabase),
+            patch.dict(os.environ, {main.OWNER_LINK_KEY_ENV: key}),
+            TestClient(app) as client,
+        ):
+            login = client.post(
+                "/api/auth/owner-login",
+                json={"key": key, "code": fake_supabase.access_code},
+            )
+            self.assertEqual(login.status_code, 200, login.text)
+            overview = client.get("/api/owner/overview")
+
+        self.assertEqual(overview.status_code, 200, overview.text)
 
     def test_owner_dashboard_has_no_user_mutation_endpoints(self) -> None:
         fake_supabase = FakeWorkspaceSupabase()
