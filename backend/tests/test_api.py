@@ -606,6 +606,29 @@ class WorkspaceAccessTests(unittest.TestCase):
             )
             self.assertEqual(accepted.status_code, 200, accepted.text)
 
+    def test_session_response_reuses_account_loaded_during_authentication(self) -> None:
+        fake_supabase = FakeWorkspaceSupabase()
+        key = "f6" * 32
+        with (
+            patch.object(main, "SUPABASE", fake_supabase),
+            patch.dict(os.environ, {main.OWNER_LINK_KEY_ENV: key}),
+            TestClient(app) as client,
+        ):
+            login = client.post(
+                "/api/auth/owner-login",
+                json={"key": key, "code": fake_supabase.access_code},
+            )
+            self.assertEqual(login.status_code, 200, login.text)
+            with patch.object(
+                fake_supabase,
+                "get_account_record",
+                wraps=fake_supabase.get_account_record,
+            ) as get_account:
+                session = client.get("/api/auth/session")
+
+        self.assertEqual(session.status_code, 200, session.text)
+        get_account.assert_called_once_with(fake_supabase.workspace["id"])
+
     def test_session_cookie_tracks_https_and_logout_revokes_the_session(self) -> None:
         for base_url, expected_secure in (
             ("http://mixam.invalid", False),

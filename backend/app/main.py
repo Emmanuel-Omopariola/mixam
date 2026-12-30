@@ -833,11 +833,12 @@ async def account_signup(
 
 
 @app.get("/api/auth/session")
-async def current_workspace(
+def current_workspace(
+    request: Request,
     workspace_id: str = Depends(_authenticated_workspace_id),
 ) -> dict[str, Any]:
     try:
-        account = SUPABASE.get_account_record(workspace_id)
+        account = request.state.mixam_account
         workspace = SUPABASE.get_workspace(workspace_id)
         if not account or account.get("deleted_at") or not workspace:
             raise HTTPException(status_code=401, detail="This account is no longer available.")

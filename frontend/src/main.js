@@ -1458,7 +1458,13 @@ async function initialize() {
     return;
   }
   try {
-    await loadConfig();
+    let session = null;
+    if (isStudioRoute || (isOwnerRoute && !ownerLinkKey)) {
+      const results = await Promise.all([loadConfig(), getCurrentSession()]);
+      session = results[1];
+    } else {
+      await loadConfig();
+    }
     if (isLoginRoute) {
       showAuthRoute(false);
       return;
@@ -1472,7 +1478,6 @@ async function initialize() {
         showAuthRoute(true);
         return;
       }
-      const session = await getCurrentSession();
       if (session) {
         if (session.account?.isOwner === true) {
           await openWorkspace(session);
@@ -1494,7 +1499,6 @@ async function initialize() {
         window.location.replace("/login");
         return;
       }
-      const session = await getCurrentSession();
       if (!session) {
         window.location.replace("/login");
         return;
