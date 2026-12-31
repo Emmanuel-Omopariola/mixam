@@ -771,66 +771,6 @@ export default function LandingPage() {
   }, [reducedMotion]);
 
   useEffect(() => {
-    const video = heroVideoRef.current;
-    const image = voiceImageRef.current;
-    if (!video || !image) return undefined;
-    const app = document.getElementById("app");
-    const mobile = window.matchMedia("(max-width: 700px), (hover: none), (pointer: coarse)");
-    let active = true;
-    let liquidEffects;
-    let loadingEffects = false;
-    let initialized = false;
-    let cleanups = [];
-
-    const cleanup = () => {
-      initialized = false;
-      cleanups.forEach((dispose) => dispose());
-      cleanups = [];
-    };
-    const syncEffects = () => {
-      if (!active) return;
-      if (mobile.matches || app?.classList.contains("studio-open")) {
-        cleanup();
-        return;
-      }
-      if (!liquidEffects) {
-        if (loadingEffects) return;
-        loadingEffects = true;
-        import("./liquid.js").then((effects) => {
-          loadingEffects = false;
-          if (!active) return;
-          liquidEffects = effects;
-          syncEffects();
-        }).catch((error) => {
-          loadingEffects = false;
-          console.error("Could not load the landing liquid effects.", error);
-        });
-        return;
-      }
-      if (initialized) return;
-      initialized = true;
-      try {
-        cleanups.push(liquidEffects.liquid(video));
-        cleanups.push(liquidEffects.liquid(image));
-      } catch (error) {
-        cleanup();
-        console.error("Could not initialize the landing liquid effects.", error);
-      }
-    };
-    const observer = new MutationObserver(syncEffects);
-    if (app) observer.observe(app, { attributes: true, attributeFilter: ["class"] });
-    mobile.addEventListener("change", syncEffects);
-    syncEffects();
-
-    return () => {
-      active = false;
-      observer.disconnect();
-      mobile.removeEventListener("change", syncEffects);
-      cleanup();
-    };
-  }, []);
-
-  useEffect(() => {
     const app = document.getElementById("app");
     let lenis;
     let gsap;
