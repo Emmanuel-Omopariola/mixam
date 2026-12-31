@@ -1284,6 +1284,7 @@ export default function LandingPage() {
           aria-hidden={!menuOpen}
         >
           <a href="#voice-transition" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} data-magnetic>THE VOICE <span aria-hidden="true">↘</span></a>
+          <a href="/guide" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} data-magnetic>SETUP GUIDE <span aria-hidden="true">↗</span></a>
           <StudioLink
             className="menu-studio-link"
             tabIndex={menuOpen ? 0 : -1}
@@ -1389,6 +1390,7 @@ export default function LandingPage() {
         <nav className="footer-links" aria-label="Footer">
           <a href="#how-title">How it works</a>
           <a href="#faq-title">FAQ</a>
+          <a href="/guide">Setup guide</a>
           <StudioLink onNavigate={closeMenu}>Open studio</StudioLink>
         </nav>
         <p className="footer-permission">Only clone a voice you have permission to use.</p>

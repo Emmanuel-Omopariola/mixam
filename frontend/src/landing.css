@@ -36,11 +36,12 @@ html.landing-scroll-hidden { scrollbar-width: none; }
 html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height: 0; }
 
 #landing-root { display: none; }
-#app:not(.studio-open) #landing-root { display: block; }
-#app:not(.studio-open) > .topbar,
-#app:not(.studio-open) > main,
-#app:not(.studio-open) > .mobile-nav { display: none; }
+#app:not(.studio-open):not(.guide-open) #landing-root { display: block; }
+#app:not(.studio-open):not(.guide-open) > .topbar,
+#app:not(.studio-open):not(.guide-open) > main,
+#app:not(.studio-open):not(.guide-open) > .mobile-nav { display: none; }
 #app.studio-open #landing-root { display: none; }
+#app.guide-open #landing-root { display: none; }
 
 .public-landing,
 .public-landing * { box-sizing: border-box; }

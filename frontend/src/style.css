@@ -297,6 +297,8 @@ textarea:focus, .project-select:focus { border-color: #7a8c4d; outline: 1px soli
 
 #app.auth-pending .dashboard-grid,
 #app.workspace-locked .dashboard-grid,
+#app.auth-pending .studio-overview,
+#app.workspace-locked .studio-overview,
 #app.auth-pending .welcome-row,
 #app.workspace-locked .welcome-row,
 #app.auth-pending .page-footer,
@@ -1172,7 +1174,8 @@ textarea:focus, .project-select:focus { border-color: #7a8c4d; outline: 1px soli
 
 #app.auth-pending .mobile-nav,
 #app.workspace-locked .mobile-nav,
-#app.owner-open .mobile-nav {
+#app.owner-open .mobile-nav,
+#app.guide-open .mobile-nav {
   display: none !important;
 }
 
@@ -1738,6 +1741,136 @@ body:has(#app.owner-open) {
   #app.owner-open .owner-total {
     padding: 17px;
   }
+}
+
+#app.guide-open {
+  min-height: 100vh;
+  background: #edf0fc;
+  color: #1e1e20;
+  font-family: "General Sans", Arial, sans-serif;
+}
+
+#app.guide-open > main {
+  display: block;
+  padding: 28px 20px 60px;
+}
+
+#app.guide-open .guide-view {
+  display: block;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.guide-hero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(28px, 6vw, 72px);
+  border-radius: 32px;
+  background: #2439e8;
+  color: #fff;
+}
+
+.guide-back-link,
+.guide-hero a { color: inherit; }
+.guide-back-link {
+  display: inline-flex;
+  margin-bottom: 42px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.guide-eyebrow { margin: 0 0 14px; font-size: 12px; font-weight: 600; letter-spacing: .12em; }
+.guide-hero h1 { margin: 0; font-size: clamp(42px, 7vw, 82px); line-height: .98; letter-spacing: -.065em; }
+.guide-hero h1 span { color: #dce2ff; }
+.guide-hero > p:not(.guide-eyebrow) { max-width: 660px; margin: 20px 0 0; color: #e5e9ff; font-size: 17px; line-height: 1.6; }
+.guide-manual-notice { max-width: 740px; margin-top: 28px; padding: 17px 20px; border: 1px solid rgba(255,255,255,.35); border-radius: 18px; background: rgba(11,26,134,.28); line-height: 1.55; }
+.guide-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; gap: 22px; margin-top: 24px; }
+.guide-index { position: sticky; top: 22px; display: grid; gap: 5px; padding: 16px; border-radius: 22px; background: #fff; }
+.guide-index a { padding: 11px 12px; border-radius: 12px; color: #555867; font-size: 13px; text-decoration: none; }
+.guide-index a:hover, .guide-index a:focus-visible { background: #edf0fc; color: #2439e8; }
+.guide-steps { display: grid; gap: 12px; }
+.guide-step-card { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 16px; padding: 24px; border-radius: 22px; background: #fff; }
+.guide-step-number { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: #edf0fc; color: #2439e8; font-size: 13px; font-weight: 700; }
+.guide-step-card h2 { margin: 2px 0 10px; color: #1e1e20; font-size: 22px; letter-spacing: -.04em; }
+.guide-step-card p, .guide-step-card li { color: #5d5e68; font-size: 15px; line-height: 1.7; }
+.guide-step-card p:last-child, .guide-step-card ol:last-child, .guide-step-card ul:last-child { margin-bottom: 0; }
+.guide-step-card ol, .guide-step-card ul { padding-left: 22px; }
+.guide-step-card a, .guide-footer .text-link { color: #2439e8; font-weight: 600; }
+.guide-step-highlight { border: 2px solid #2439e8; }
+.guide-step-highlight .guide-step-number { background: #2439e8; color: #fff; }
+.guide-privacy-card { background: #e1e6ff; }
+.guide-footer { display: flex; align-items: center; gap: 18px; padding: 28px 4px; }
+.guide-footer .button { min-height: 48px; padding: 0 22px; }
+
+#app.studio-open .studio-overview {
+  display: grid;
+  gap: 16px;
+  margin: 0 auto 18px;
+  max-width: 980px;
+  padding: 22px;
+  border-radius: 24px;
+  background: #fff;
+}
+#app.studio-open .studio-overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+#app.studio-open .studio-overview-heading h2 { margin: 7px 0; color: #1e1e20; font-size: clamp(24px, 4vw, 34px); letter-spacing: -.05em; }
+#app.studio-open .studio-overview-heading .welcome-copy { max-width: 560px; color: #6b6b70; line-height: 1.5; }
+#app.studio-open .overview-create-link { flex: 0 0 auto; min-height: 46px; padding: 0 18px; border-radius: 999px; text-decoration: none; }
+#app.studio-open .studio-overview-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#app.studio-open .overview-stat-card { display: grid; gap: 8px; padding: 17px; border-radius: 17px; background: #f1f2fa; }
+#app.studio-open .overview-stat-card > span { color: #6b6b70; font-size: 12px; }
+#app.studio-open .overview-stat-card strong { color: #1a2ffb; font-size: 34px; line-height: 1; }
+#app.studio-open .overview-stat-card a, #app.studio-open .text-link { color: #1a2ffb; font-size: 12px; font-weight: 600; text-decoration: none; }
+#app.studio-open .studio-operations-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#app.studio-open .studio-operation-card { min-width: 0; padding: 19px; border: 1px solid #e4e6ef; border-radius: 18px; }
+#app.studio-open .studio-operation-card h3 { margin: 8px 0; font-size: 19px; letter-spacing: -.04em; }
+#app.studio-open .studio-operation-card > p { color: #6b6b70; font-size: 13px; line-height: 1.55; }
+#app.studio-open .studio-operation-card .section-kicker { color: #6b6b70; }
+#app.studio-open .run-readiness-list { display: grid; gap: 8px; margin: 15px 0 0; padding: 0; list-style: none; }
+#app.studio-open .run-readiness-list li { display: flex; align-items: center; gap: 9px; color: #6b6b70; font-size: 13px; }
+#app.studio-open .run-readiness-list li.is-ready { color: #1f7a48; }
+#app.studio-open .run-readiness-list li span { display: grid; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: #e7e8ef; color: #6b6b70; font-size: 12px; }
+#app.studio-open .run-readiness-list li.is-ready span { background: #dff4e8; color: #1f7a48; }
+#app.studio-open .manual-run-card ol { display: grid; gap: 7px; margin: 12px 0; padding-left: 20px; color: #54555e; font-size: 13px; line-height: 1.5; }
+#app.studio-open .script-tools { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+#app.studio-open .script-tool-button { min-height: 34px; padding: 0 12px; border: 1px solid #e0e2ee; border-radius: 999px; background: #fff; color: #42434d; cursor: pointer; font-size: 12px; }
+#app.studio-open .script-tool-button:hover { border-color: #1a2ffb; color: #1a2ffb; }
+#app.studio-open .script-tool-button:focus-visible { outline: 3px solid #1a2ffb; outline-offset: 2px; }
+#app.studio-open .script-draft-status { margin: 8px 0 0; color: #6b6b70; font-size: 11px; }
+#app.studio-open .script-replace-tools { display: grid; gap: 7px; margin-top: 12px; }
+#app.studio-open .script-replace-tools > label { color: #6b6b70; font-size: 12px; font-weight: 600; }
+#app.studio-open .script-replace-tools > div { display: grid; grid-template-columns: 1fr 1fr auto; gap: 7px; }
+#app.studio-open .script-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 9px; color: #6b6b70; font-size: 11px; }
+#app.studio-open .job-filters { display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px; gap: 7px; margin: 14px 0; }
+#app.studio-open .job-favorite { width: 34px; min-height: 34px; border: 1px solid #e4e6ef; border-radius: 50%; background: #fff; color: #6b6b70; cursor: pointer; }
+#app.studio-open .job-favorite[aria-pressed="true"] { border-color: #1a2ffb; color: #1a2ffb; }
+#app.studio-open .job-item-top { align-items: center; }
+
+@media (max-width: 760px) {
+  #app.guide-open > main { padding: 12px 12px 36px; }
+  .guide-hero { padding: 25px 21px; border-radius: 23px; }
+  .guide-back-link { margin-bottom: 32px; }
+  .guide-hero > p:not(.guide-eyebrow) { font-size: 15px; }
+  .guide-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .guide-index { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 10px; }
+  .guide-index a { padding: 10px 8px; font-size: 11px; }
+  .guide-step-card { grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 17px; border-radius: 17px; }
+  .guide-step-number { width: 32px; height: 32px; }
+  .guide-step-card h2 { font-size: 19px; }
+  .guide-step-card p, .guide-step-card li { font-size: 14px; }
+  .guide-footer { align-items: flex-start; flex-direction: column; }
+  #app.studio-open .studio-overview { padding: 16px; border-radius: 19px; }
+  #app.studio-open .studio-overview-heading { align-items: flex-start; flex-direction: column; }
+  #app.studio-open .overview-create-link { width: 100%; }
+  #app.studio-open .studio-overview-stats { gap: 7px; }
+  #app.studio-open .overview-stat-card { padding: 12px 10px; }
+  #app.studio-open .overview-stat-card > span { font-size: 10px; }
+  #app.studio-open .overview-stat-card strong { font-size: 28px; }
+  #app.studio-open .overview-stat-card a { font-size: 10px; line-height: 1.3; }
+  #app.studio-open .studio-operations-grid { grid-template-columns: minmax(0, 1fr); }
+  #app.studio-open .script-replace-tools > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #app.studio-open .script-replace-tools .script-tool-button { grid-column: 1 / -1; }
+  #app.studio-open .job-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #app.studio-open .job-filters input { grid-column: 1 / -1; }
 }
 
 .custom-select-trigger {

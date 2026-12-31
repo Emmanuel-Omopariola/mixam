@@ -10,6 +10,7 @@ let routePath = "/";
 let isLandingRoute = false;
 let isLoginRoute = false;
 let isStudioRoute = false;
+let isGuideRoute = false;
 let isOwnerRoute = false;
 let ownerView = "overview";
 let ownerLinkKey = "";
@@ -20,6 +21,7 @@ function resolveRoute() {
   isLandingRoute = routePath === "/";
   isLoginRoute = routePath === "/login";
   isStudioRoute = routePath === "/studio";
+  isGuideRoute = routePath === "/guide";
   isOwnerRoute = ["/owner", "/owner/users", "/owner/jobs"].includes(routePath);
   ownerView = routePath === "/owner/users"
     ? "users"
@@ -38,6 +40,7 @@ const elements = {
   ownerLink: $("#owner-link"),
   signOut: $("#sign-out-button"),
   routeLoading: $("#route-loading"),
+  guideView: $("#guide-view"),
   authPanel: $("#auth-panel"),
   authForm: $("#auth-form"),
   authName: $("#auth-name"),
@@ -78,6 +81,10 @@ const elements = {
   deleteAccountSubmit: $("#delete-account-submit"),
   deleteAccountError: $("#delete-account-error"),
   consent: $("#consent-to-kaggle"),
+  dashboardVoiceTotal: $("#dashboard-voice-total"),
+  dashboardActiveTotal: $("#dashboard-active-total"),
+  dashboardReadyTotal: $("#dashboard-ready-total"),
+  readinessList: $("#run-readiness-list"),
   project: $("#project-select"),
   voiceSelect: $("#voice-profile-select"),
   voiceCount: $("#voice-count"),
@@ -109,6 +116,23 @@ const elements = {
   script: $("#script-input"),
   scriptCount: $("#script-count"),
   scriptProgress: $("#script-progress-bar"),
+  scriptEstimate: $("#script-estimate"),
+  scriptWordCount: $("#script-word-count"),
+  scriptTimeEstimate: $("#script-time-estimate"),
+  scriptPartEstimate: $("#script-part-estimate"),
+  scriptDraftStatus: $("#script-draft-status"),
+  scriptTemplateButton: $("#script-template-button"),
+  scriptCleanButton: $("#script-clean-button"),
+  scriptPauseButton: $("#script-pause-button"),
+  scriptCopyButton: $("#script-copy-button"),
+  scriptSpeechButton: $("#script-speech-button"),
+  scriptClearButton: $("#script-clear-button"),
+  scriptFind: $("#script-find"),
+  scriptReplacement: $("#script-replacement"),
+  scriptReplaceButton: $("#script-replace-button"),
+  jobSearch: $("#job-search"),
+  jobStatusFilter: $("#job-status-filter"),
+  jobSort: $("#job-sort"),
   generate: $("#generate-button"),
   formError: $("#form-error"),
   jobs: $("#jobs-list"),
@@ -125,6 +149,12 @@ const state = {
   authMode: "signin",
   projects: [],
   voiceProfiles: [],
+  jobs: [],
+  favoriteJobIds: new Set(),
+  scriptSaveTimer: null,
+  scriptDraftKey: null,
+  favoriteStorageKey: null,
+  playbackRate: 1,
   selectedVoiceId: null,
   referenceFile: null,
   mediaRecorder: null,
@@ -450,6 +480,7 @@ async function signUp() {
 async function openWorkspace(session) {
   state.workspace = session.workspace;
   state.account = session.account || null;
+  loadLocalWorkspaceState(session.workspace.id);
   if (state.account?.isOwner) {
     sessionStorage.setItem(OWNER_SESSION_MARKER, "active");
   } else {
@@ -477,7 +508,9 @@ async function openWorkspace(session) {
   elements.notFoundPanel.classList.add("hidden");
   elements.app.classList.toggle("owner-open", isOwnerRoute);
   elements.app.classList.toggle("studio-open", !isOwnerRoute);
+  elements.app.classList.remove("guide-open");
   elements.topbar.classList.toggle("hidden", isOwnerRoute);
+  elements.guideView.classList.add("hidden");
   if (isOwnerRoute) {
     if (state.account?.isOwner !== true) {
       showNotFound();
@@ -507,6 +540,7 @@ async function openWorkspace(session) {
   elements.studioShell.classList.remove("hidden");
   elements.ownerPanel.classList.add("hidden");
   await loadWorkspaceData();
+  updateStudioDashboard();
   elements.routeLoading.classList.add("hidden");
   if (state.account?.isOwner && !state.config?.generationAvailable) {
     elements.generate.disabled = true;
@@ -555,6 +589,151 @@ async function loadWorkspaceData() {
     requests.push(loadKaggleStatus());
   }
   await Promise.all(requests);
+  updateStudioDashboard();
+}
+
+function loadLocalWorkspaceState(workspaceId) {
+  state.scriptDraftKey = `mixam-script-draft:${workspaceId}`;
+  state.favoriteStorageKey = `mixam-pinned-jobs:${workspaceId}`;
+  try {
+    const savedDraft = localStorage.getItem(state.scriptDraftKey);
+    if (!elements.script.value && savedDraft) {
+      elements.script.value = savedDraft.slice(0, MAX_SCRIPT_CHARACTERS);
+      updateScriptMetrics();
+      elements.scriptDraftStatus.textContent = "Recovered your local draft from this browser.";
+    }
+    const savedFavorites = localStorage.getItem(state.favoriteStorageKey);
+    const favoriteIds = savedFavorites ? JSON.parse(savedFavorites) : [];
+    if (!Array.isArray(favoriteIds) || favoriteIds.some((id) => typeof id !== "string")) {
+      throw new Error("Saved pinned jobs are not in a valid format.");
+    }
+    state.favoriteJobIds = new Set(favoriteIds);
+    const playbackRate = Number(localStorage.getItem(`mixam-playback-rate:${workspaceId}`) || 1);
+    state.playbackRate = [0.75, 1, 1.25, 1.5].includes(playbackRate) ? playbackRate : 1;
+    document.querySelectorAll("[data-audio-rate-control]").forEach((control) => {
+      control.value = String(state.playbackRate);
+    });
+  } catch (error) {
+    elements.scriptDraftStatus.textContent = `Local browser data could not be loaded: ${error.message}`;
+  }
+}
+
+function updateScriptMetrics() {
+  const text = elements.script.value;
+  const trimmed = text.trim();
+  const wordCount = trimmed ? (trimmed.match(/\S+/gu) || []).length : 0;
+  const estimatedMinutes = Math.ceil(wordCount / 150);
+  const normalized = trimmed.replace(/\s+/gu, " ");
+  const sentenceParts = normalized.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/gu) || [];
+  let estimatedParts = 0;
+  let currentLength = 0;
+  for (const sentence of sentenceParts) {
+    const length = sentence.trim().length;
+    if (!length) continue;
+    if (length > 400) {
+      if (currentLength) estimatedParts += 1;
+      estimatedParts += Math.ceil(length / 400);
+      currentLength = 0;
+    } else if (currentLength && currentLength + 1 + length > 400) {
+      estimatedParts += 1;
+      currentLength = length;
+    } else {
+      currentLength += (currentLength ? 1 : 0) + length;
+    }
+  }
+  if (currentLength) estimatedParts += 1;
+
+  elements.scriptCount.textContent =
+    `${text.length.toLocaleString()} / ${MAX_SCRIPT_CHARACTERS.toLocaleString()}`;
+  elements.scriptProgress.style.width =
+    `${Math.min(100, text.length / MAX_SCRIPT_CHARACTERS * 100)}%`;
+  elements.scriptWordCount.textContent = `${wordCount.toLocaleString()} ${wordCount === 1 ? "word" : "words"}`;
+  elements.scriptTimeEstimate.textContent =
+    `About ${estimatedMinutes} min at 150 words/min`;
+  elements.scriptPartEstimate.textContent =
+    `About ${estimatedParts} worker ${estimatedParts === 1 ? "part" : "parts"}`;
+  elements.scriptEstimate.textContent =
+    "Approximate counts; the Kaggle worker makes the final sentence-based split.";
+}
+
+function saveLocalDraft() {
+  if (!state.scriptDraftKey) return;
+  if (state.scriptSaveTimer) window.clearTimeout(state.scriptSaveTimer);
+  state.scriptDraftStatus.textContent = "Saving draft on this device…";
+  state.scriptSaveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(state.scriptDraftKey, elements.script.value);
+      state.scriptDraftStatus.textContent = "Draft saved in this browser on this device.";
+    } catch (error) {
+      state.scriptDraftStatus.textContent = `Draft could not be saved locally: ${error.message}`;
+    }
+  }, 250);
+}
+
+function updateStudioDashboard() {
+  if (!elements.dashboardVoiceTotal) return;
+  const activeJobs = state.jobs.filter(
+    (job) => !["completed", "failed"].includes(job.status),
+  );
+  const readyJobs = state.jobs.filter((job) => job.manualReady);
+  const kaggleReady = state.account?.isOwner
+    ? Boolean(state.config?.generationAvailable)
+    : Boolean(state.kaggleStatus?.connected);
+  const checks = {
+    voice: Boolean(
+      state.selectedVoiceId
+      && state.voiceProfiles.some((voice) => voice.id === state.selectedVoiceId),
+    ),
+    script: Boolean(elements.script.value.trim()),
+    consent: elements.consent.checked,
+    kaggle: kaggleReady,
+  };
+  elements.dashboardVoiceTotal.textContent = String(state.voiceProfiles.length);
+  elements.dashboardActiveTotal.textContent = String(activeJobs.length);
+  elements.dashboardReadyTotal.textContent = String(readyJobs.length);
+  elements.readinessList.querySelectorAll("[data-readiness]").forEach((item) => {
+    const ready = checks[item.dataset.readiness];
+    item.classList.toggle("is-ready", ready);
+    item.querySelector("span").textContent = ready ? "✓" : "○";
+    if (item.dataset.readiness === "kaggle") {
+      item.lastChild.textContent = kaggleReady
+        ? (state.account?.isOwner ? "Server-managed Kaggle is ready" : "Kaggle is connected")
+        : "Connect Kaggle";
+    }
+  });
+}
+
+function renderJobs() {
+  const search = elements.jobSearch.value.trim().toLocaleLowerCase();
+  const filter = elements.jobStatusFilter.value;
+  const jobs = [...state.jobs]
+    .filter((job) => {
+      if (filter === "active" && ["completed", "failed"].includes(job.status)) return false;
+      if (filter === "completed" && job.status !== "completed") return false;
+      if (filter === "failed" && job.status !== "failed") return false;
+      if (filter === "favorites" && !state.favoriteJobIds.has(job.id)) return false;
+      const searchable = `${job.script} ${job.status} ${job.phase || ""}`.toLocaleLowerCase();
+      return !search || searchable.includes(search);
+    })
+    .sort((a, b) => {
+      const difference = new Date(b.createdAt) - new Date(a.createdAt);
+      return elements.jobSort.value === "oldest" ? -difference : difference;
+    });
+
+  elements.jobTotal.textContent = String(state.jobs.length).padStart(2, "0");
+  if (!jobs.length) {
+    elements.jobs.innerHTML = state.jobs.length
+      ? '<div class="empty-jobs"><strong>No jobs match these filters.</strong><p>Try another search or status.</p></div>'
+      : '<div class="empty-jobs"><strong>Your latest narration will appear here.</strong><p>Prepare a job to see its manual Kaggle handoff and audio in this space.</p></div>';
+    updateStudioDashboard();
+    return;
+  }
+  elements.jobs.innerHTML = jobs.map(renderJob).join("");
+  for (const job of jobs) {
+    const card = elements.jobs.querySelector(`[data-job-id="${CSS.escape(job.id)}"]`);
+    if (job.status === "completed" && card) void attachAudio(job, card);
+  }
+  updateStudioDashboard();
 }
 
 function formatOwnerDate(value) {
@@ -571,11 +750,13 @@ function showNotFound(message = "") {
     "workspace-locked",
     "studio-open",
     "owner-open",
+    "guide-open",
   );
   elements.topbar.classList.add("hidden");
   elements.authPanel.classList.add("hidden");
   elements.studioShell.classList.add("hidden");
   elements.ownerPanel.classList.add("hidden");
+  elements.guideView.classList.add("hidden");
   elements.notFoundPanel.classList.remove("hidden");
   elements.notFoundPanel.querySelector("h1").textContent = message
     ? "Session closed"
@@ -584,6 +765,24 @@ function showNotFound(message = "") {
     message || "This page is unavailable.";
   elements.ownerLink.classList.add("hidden");
   elements.signOut.classList.add("hidden");
+}
+
+function showGuideRoute() {
+  elements.routeLoading.classList.add("hidden");
+  elements.app.dataset.route = "guide";
+  elements.app.classList.remove(
+    "auth-pending",
+    "workspace-locked",
+    "studio-open",
+    "owner-open",
+  );
+  elements.app.classList.add("guide-open");
+  elements.topbar.classList.add("hidden");
+  elements.studioShell.classList.add("hidden");
+  elements.ownerPanel.classList.add("hidden");
+  elements.authPanel.classList.add("hidden");
+  elements.notFoundPanel.classList.add("hidden");
+  elements.guideView.classList.remove("hidden");
 }
 
 async function loadOwnerDashboard() {
@@ -662,11 +861,13 @@ async function loadKaggleStatus() {
     } else {
       setFormError("Connect your Kaggle token above before starting a generation. Get one from Kaggle API settings.");
     }
+    updateStudioDashboard();
   } catch (error) {
     elements.kaggleStatus.textContent = "STATUS UNAVAILABLE";
     elements.kaggleStatus.classList.remove("connected");
     elements.generate.disabled = true;
     setFormError(`Kaggle connection status unavailable: ${error.message}`);
+    updateStudioDashboard();
   }
 }
 
@@ -681,6 +882,7 @@ async function loadVoiceProfiles() {
     elements.selectedVoiceDetails.classList.add("hidden");
     elements.addVoicePanel.classList.remove("hidden");
     elements.addVoiceToggle.textContent = "Cancel";
+    updateStudioDashboard();
     return;
   }
   elements.voiceSelect.innerHTML = [
@@ -699,6 +901,7 @@ async function loadVoiceProfiles() {
     state.selectedVoiceId = null;
     elements.selectedVoiceDetails.classList.add("hidden");
   }
+  updateStudioDashboard();
 }
 
 function showSelectedVoice(profile) {
@@ -709,9 +912,11 @@ function showSelectedVoice(profile) {
     `${Number(profile.durationSeconds).toFixed(1)} sec · ${profile.sampleRate} Hz · saved ${new Date(profile.createdAt).toLocaleDateString()}`;
   elements.selectedVoiceTranscript.textContent = `Transcript: ${profile.transcript}`;
   elements.savedVoicePlayer.src = profile.audioUrl;
+  elements.savedVoicePlayer.playbackRate = state.playbackRate;
   elements.selectedVoiceDetails.classList.remove("hidden");
   elements.addVoicePanel.classList.add("hidden");
   elements.addVoiceToggle.textContent = "+ Add voice";
+  updateStudioDashboard();
 }
 
 function statusLabel(status) {
@@ -740,7 +945,10 @@ function renderJob(job) {
     <article class="job-item ${failed ? "job-failed" : ""}" data-job-id="${escapeHtml(job.id)}">
       <div class="job-item-top">
         <div class="job-status ${escapeHtml(job.status)}"><span></span>${escapeHtml(statusLabel(job.status))}</div>
-        <time>${escapeHtml(created)}</time>
+        <div class="job-card-controls">
+          <time>${escapeHtml(created)}</time>
+          <button class="job-favorite" type="button" data-job-favorite="${escapeHtml(job.id)}" aria-pressed="${state.favoriteJobIds.has(job.id)}" aria-label="${state.favoriteJobIds.has(job.id) ? "Unpin" : "Pin"} this job">${state.favoriteJobIds.has(job.id) ? "★" : "☆"}</button>
+        </div>
       </div>
       <p class="job-script">${escapeHtml(job.script)}</p>
       ${job.phase ? `<p class="job-phase">${escapeHtml(job.phase)}</p>` : ""}
@@ -770,6 +978,11 @@ function renderJob(job) {
         <audio class="generated-player" controls preload="none" aria-label="Generated narration audio"></audio>
         <div class="output-row">
           <span class="output-meta">${escapeHtml(duration)} <span>·</span> WAV</span>
+          <label class="audio-rate-control">Speed
+            <select data-audio-rate-control aria-label="Generated audio playback speed">
+              <option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+            </select>
+          </label>
           <button class="download-button" data-action="wav" type="button">↓ WAV</button>
           <button class="download-button" data-action="mp3" type="button">↓ MP3</button>
         </div>
@@ -788,6 +1001,7 @@ async function attachAudio(job, card) {
     const objectUrl = URL.createObjectURL(await response.blob());
     state.audioUrls.add(objectUrl);
     player.src = objectUrl;
+    player.playbackRate = state.playbackRate;
     card.dataset.audioReady = "true";
   } catch (error) {
     const errorNode = document.createElement("p");
@@ -800,29 +1014,11 @@ async function attachAudio(job, card) {
 async function loadJobs() {
   try {
     const response = await apiFetch("/api/jobs");
-    const jobs = await response.json();
-    const activeJobs = jobs.filter((job) => !["completed", "failed"].includes(job.status));
-    const latestCompleted = jobs.find((job) => job.status === "completed");
-    const visibleJobs = [
-      ...activeJobs,
-      ...(latestCompleted ? [latestCompleted] : []),
-    ];
-    elements.jobTotal.textContent = String(visibleJobs.length).padStart(2, "0");
-    if (!visibleJobs.length) {
-      elements.jobs.innerHTML = `
-        <div class="empty-jobs">
-          <div class="empty-wave" aria-hidden="true">〰</div>
-          <strong>Your latest narration will appear here.</strong>
-          <p>Start a new take to see its progress and audio in this space.</p>
-        </div>`;
-      return;
-    }
-    elements.jobs.innerHTML = visibleJobs.map(renderJob).join("");
-    for (const job of visibleJobs) {
-      const card = elements.jobs.querySelector(`[data-job-id="${CSS.escape(job.id)}"]`);
-      if (job.status === "completed" && card) void attachAudio(job, card);
-    }
-    activeJobs.forEach(startPolling);
+    state.jobs = await response.json();
+    renderJobs();
+    state.jobs
+      .filter((job) => !["completed", "failed"].includes(job.status))
+      .forEach(startPolling);
   } catch (error) {
     if (state.config?.supabase.enabled && !state.workspace) return;
     elements.jobs.innerHTML = `<div class="empty-jobs empty-error"><strong>Creations could not load.</strong><p>${escapeHtml(error.message)}</p></div>`;
@@ -1073,6 +1269,7 @@ elements.voiceSelect.addEventListener("change", () => {
   }
   state.selectedVoiceId = null;
   elements.selectedVoiceDetails.classList.add("hidden");
+  updateStudioDashboard();
 });
 elements.saveVoice.addEventListener("click", async () => {
   elements.voiceSaveError.textContent = "";
@@ -1135,8 +1332,135 @@ elements.stopRecord.addEventListener("click", () => {
   if (state.mediaRecorder?.state === "recording") state.mediaRecorder.stop();
 });
 elements.script.addEventListener("input", () => {
-  elements.scriptCount.textContent = `${elements.script.value.length.toLocaleString()} / ${MAX_SCRIPT_CHARACTERS.toLocaleString()}`;
-  elements.scriptProgress.style.width = `${Math.min(100, elements.script.value.length / MAX_SCRIPT_CHARACTERS * 100)}%`;
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+});
+elements.consent.addEventListener("change", updateStudioDashboard);
+elements.scriptTemplateButton.addEventListener("click", () => {
+  const templates = {
+    video: "Hi, I’m [your name]. In this video, I’ll show you [topic]. Let’s get started.",
+    tutorial: "Welcome. In this guide, we’ll walk through [task] step by step. First, [step one]. Next, [step two].",
+    product: "Here’s what’s new with [product]. You can now [benefit]. Try it today and let us know what you think.",
+  };
+  const template = templates[$("#script-template").value];
+  if (!template) {
+    showToast("Choose a starter script first.", true);
+    return;
+  }
+  if (elements.script.value.trim() && !window.confirm("Add this starter after your current script?")) return;
+  const current = elements.script.value.trimEnd();
+  elements.script.value = `${current ? `${current}\n\n` : ""}${template}`.slice(0, MAX_SCRIPT_CHARACTERS);
+  elements.script.focus();
+  elements.script.setSelectionRange(elements.script.value.length, elements.script.value.length);
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+});
+elements.scriptCleanButton.addEventListener("click", () => {
+  elements.script.value = elements.script.value
+    .replace(/\t/gu, " ")
+    .replace(/[ ]{2,}/gu, " ")
+    .replace(/ *\n */gu, "\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+});
+elements.scriptPauseButton.addEventListener("click", () => {
+  const start = elements.script.selectionStart;
+  const end = elements.script.selectionEnd;
+  const value = elements.script.value;
+  elements.script.value = `${value.slice(0, start)}\n\n${value.slice(end)}`.slice(0, MAX_SCRIPT_CHARACTERS);
+  const caret = Math.min(start + 2, elements.script.value.length);
+  elements.script.focus();
+  elements.script.setSelectionRange(caret, caret);
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+});
+elements.scriptCopyButton.addEventListener("click", async () => {
+  if (!elements.script.value) {
+    showToast("Write a script before copying it.", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(elements.script.value);
+    showToast("Script copied.");
+  } catch (error) {
+    showToast(`Could not copy the script: ${error.message}`, true);
+  }
+});
+elements.scriptSpeechButton.addEventListener("click", () => {
+  if (!("speechSynthesis" in window)) {
+    showToast("Device read-aloud is not available in this browser.", true);
+    return;
+  }
+  if (!elements.script.value.trim()) {
+    showToast("Write a script before reading it aloud.", true);
+    return;
+  }
+  if (window.speechSynthesis.speaking) {
+    window.speechSynthesis.cancel();
+    elements.scriptSpeechButton.textContent = "Read aloud";
+    return;
+  }
+  const utterance = new SpeechSynthesisUtterance(elements.script.value);
+  utterance.onend = () => { elements.scriptSpeechButton.textContent = "Read aloud"; };
+  utterance.onerror = (event) => {
+    elements.scriptSpeechButton.textContent = "Read aloud";
+    showToast(`Device read-aloud failed: ${event.error}`, true);
+  };
+  elements.scriptSpeechButton.textContent = "Stop read-aloud";
+  window.speechSynthesis.speak(utterance);
+});
+elements.scriptClearButton.addEventListener("click", () => {
+  if (!elements.script.value) return;
+  if (!window.confirm("Clear the narration script? The local draft will be updated too.")) return;
+  elements.script.value = "";
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+});
+elements.scriptReplaceButton.addEventListener("click", () => {
+  const find = elements.scriptFind.value;
+  if (!find) {
+    showToast("Enter text to find.", true);
+    return;
+  }
+  const escaped = find.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const matches = elements.script.value.match(new RegExp(escaped, "gu")) || [];
+  if (!matches.length) {
+    showToast("No matches found.", true);
+    return;
+  }
+  elements.script.value = elements.script.value
+    .replace(new RegExp(escaped, "gu"), () => elements.scriptReplacement.value)
+    .slice(0, MAX_SCRIPT_CHARACTERS);
+  updateScriptMetrics();
+  saveLocalDraft();
+  updateStudioDashboard();
+  showToast(`Replaced ${matches.length} ${matches.length === 1 ? "match" : "matches"}.`);
+});
+elements.jobSearch.addEventListener("input", renderJobs);
+elements.jobStatusFilter.addEventListener("change", renderJobs);
+elements.jobSort.addEventListener("change", renderJobs);
+document.addEventListener("change", (event) => {
+  const control = event.target.closest("[data-audio-rate-control]");
+  if (!control) return;
+  const rate = Number(control.value);
+  if (![0.75, 1, 1.25, 1.5].includes(rate)) return;
+  state.playbackRate = rate;
+  document.querySelectorAll("audio").forEach((audio) => { audio.playbackRate = rate; });
+  if (state.workspace?.id) {
+    try {
+      localStorage.setItem(`mixam-playback-rate:${state.workspace.id}`, String(rate));
+    } catch (error) {
+      showToast(`Playback speed could not be saved on this device: ${error.message}`, true);
+    }
+  }
+  document.querySelectorAll("[data-audio-rate-control]").forEach((item) => { item.value = String(rate); });
 });
 elements.authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1228,6 +1552,15 @@ elements.deleteAccountForm.addEventListener("submit", async (event) => {
         confirm: elements.deleteAccountConfirm.checked,
       }),
     });
+    try {
+      if (state.scriptDraftKey) localStorage.removeItem(state.scriptDraftKey);
+      if (state.favoriteStorageKey) localStorage.removeItem(state.favoriteStorageKey);
+      if (state.workspace?.id) {
+        localStorage.removeItem(`mixam-playback-rate:${state.workspace.id}`);
+      }
+    } catch (error) {
+      showToast(`Account data was deleted, but local preferences could not be cleared: ${error.message}`, true);
+    }
     showToast("Your Mixam account data has been deleted.");
     window.location.reload();
   } catch (error) {
@@ -1278,6 +1611,23 @@ elements.form.addEventListener("submit", async (event) => {
 });
 
 elements.jobs.addEventListener("click", async (event) => {
+  const favoriteButton = event.target.closest("button[data-job-favorite]");
+  if (favoriteButton) {
+    const jobId = favoriteButton.dataset.jobFavorite;
+    if (state.favoriteJobIds.has(jobId)) state.favoriteJobIds.delete(jobId);
+    else state.favoriteJobIds.add(jobId);
+    try {
+      localStorage.setItem(
+        state.favoriteStorageKey,
+        JSON.stringify([...state.favoriteJobIds]),
+      );
+    } catch (error) {
+      showToast(`Pinned jobs could not be saved on this device: ${error.message}`, true);
+      return;
+    }
+    renderJobs();
+    return;
+  }
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const card = button.closest("[data-job-id]");
@@ -1400,10 +1750,11 @@ function showAuthRoute(ownerRoute = false) {
   elements.routeLoading.classList.add("hidden");
   elements.app.dataset.route = ownerRoute ? "owner" : "login";
   elements.app.classList.add("auth-pending", "workspace-locked");
-  elements.app.classList.remove("studio-open", "owner-open");
+  elements.app.classList.remove("studio-open", "owner-open", "guide-open");
   elements.topbar.classList.add("hidden");
   elements.studioShell.classList.remove("hidden");
   elements.ownerPanel.classList.add("hidden");
+  elements.guideView.classList.add("hidden");
   elements.notFoundPanel.classList.add("hidden");
   elements.authPanel.classList.remove("hidden");
   elements.authForm.classList.toggle("hidden", ownerRoute);
@@ -1444,6 +1795,10 @@ async function getCurrentSession() {
 async function initialize() {
   resolveRoute();
   setupRouteCustomSelects();
+  if (isGuideRoute) {
+    showGuideRoute();
+    return;
+  }
   if (isLandingRoute) {
     elements.app.dataset.route = "landing";
     if (document.querySelector("#landing-root .preloader")) {
