@@ -380,7 +380,7 @@ function HowCards() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return undefined;
-    const mobile = window.matchMedia("(max-width: 700px)");
+    const mobile = window.matchMedia("(max-width: 700px), (hover: none), (pointer: coarse)");
     const wrappers = Array.from(container.querySelectorAll(".card-tilt"));
     const disposers = [];
     wrappers.forEach((wrap) => {
@@ -775,7 +775,7 @@ export default function LandingPage() {
     const image = voiceImageRef.current;
     if (!video || !image) return undefined;
     const app = document.getElementById("app");
-    const mobile = window.matchMedia("(max-width: 700px)");
+    const mobile = window.matchMedia("(max-width: 700px), (hover: none), (pointer: coarse)");
     let active = true;
     let liquidEffects;
     let loadingEffects = false;
@@ -812,7 +812,6 @@ export default function LandingPage() {
       try {
         cleanups.push(liquidEffects.liquid(video));
         cleanups.push(liquidEffects.liquid(image));
-        cleanups.push(liquidEffects.liquidPage(".how-card"));
       } catch (error) {
         cleanup();
         console.error("Could not initialize the landing liquid effects.", error);
