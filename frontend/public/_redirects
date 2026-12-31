@@ -1,4 +1,0 @@
-/login /index.html 200
-/studio /index.html 200
-/owner /index.html 200
-/owner/* /index.html 200
