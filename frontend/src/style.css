@@ -822,6 +822,15 @@ textarea:focus, .project-select:focus { border-color: #7a8c4d; outline: 1px soli
   letter-spacing: normal;
 }
 
+#app.studio-open input[type="checkbox"] {
+  accent-color: #1a2ffb;
+}
+
+#app.studio-open audio {
+  color-scheme: light;
+  accent-color: #1a2ffb;
+}
+
 #app.studio-open .project-select:hover,
 #app.studio-open .text-input:hover,
 #app.studio-open textarea:hover,
@@ -1832,6 +1841,8 @@ body:has(#app.owner-open) {
 #app.studio-open .run-readiness-list li.is-ready span { background: #dff4e8; color: #1f7a48; }
 #app.studio-open .manual-run-card ol { display: grid; gap: 7px; margin: 12px 0; padding-left: 20px; color: #54555e; font-size: 13px; line-height: 1.5; }
 #app.studio-open .script-tools { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+#app.studio-open .script-tools > .custom-select { flex: 0 1 210px; width: auto; }
+#app.studio-open .script-tools > .custom-select .custom-select-trigger { min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 12px; }
 #app.studio-open .script-tool-button { min-height: 34px; padding: 0 12px; border: 1px solid #e0e2ee; border-radius: 999px; background: #fff; color: #42434d; cursor: pointer; font-size: 12px; }
 #app.studio-open .script-tool-button:hover { border-color: #1a2ffb; color: #1a2ffb; }
 #app.studio-open .script-tool-button:focus-visible { outline: 3px solid #1a2ffb; outline-offset: 2px; }
@@ -1841,9 +1852,14 @@ body:has(#app.owner-open) {
 #app.studio-open .script-replace-tools > div { display: grid; grid-template-columns: 1fr 1fr auto; gap: 7px; }
 #app.studio-open .script-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 9px; color: #6b6b70; font-size: 11px; }
 #app.studio-open .job-filters { display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px; gap: 7px; margin: 14px 0; }
+#app.studio-open .job-filters > .custom-select { width: 100%; }
 #app.studio-open .job-favorite { width: 34px; min-height: 34px; border: 1px solid #e4e6ef; border-radius: 50%; background: #fff; color: #6b6b70; cursor: pointer; }
 #app.studio-open .job-favorite[aria-pressed="true"] { border-color: #1a2ffb; color: #1a2ffb; }
 #app.studio-open .job-item-top { align-items: center; }
+#app.studio-open .audio-rate-control { display: inline-flex; align-items: center; gap: 8px; color: #6b6b70; font-size: 12px; }
+#app.studio-open .selected-voice-details .audio-rate-control { grid-column: 1 / -1; }
+#app.studio-open .audio-rate-control .custom-select { flex: 0 0 84px; width: 84px; }
+#app.studio-open .audio-rate-control .custom-select-trigger { min-height: 36px; padding: 0 10px; border-radius: 10px; font-size: 12px; }
 
 @media (max-width: 760px) {
   #app.guide-open > main { padding: 12px 12px 36px; }
@@ -1871,6 +1887,7 @@ body:has(#app.owner-open) {
   #app.studio-open .script-replace-tools .script-tool-button { grid-column: 1 / -1; }
   #app.studio-open .job-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   #app.studio-open .job-filters input { grid-column: 1 / -1; }
+  #app.studio-open .script-tools > .custom-select { flex: 1 1 100%; }
 }
 
 .custom-select-trigger {

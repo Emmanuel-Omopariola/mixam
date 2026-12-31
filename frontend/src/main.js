@@ -14,7 +14,6 @@ let isGuideRoute = false;
 let isOwnerRoute = false;
 let ownerView = "overview";
 let ownerLinkKey = "";
-let customSelectsInitialized = false;
 
 function resolveRoute() {
   routePath = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -358,10 +357,15 @@ function syncCustomSelect(select) {
   customSelects.get(select)?.refresh();
 }
 
-function setupRouteCustomSelects() {
-  if (isLandingRoute || customSelectsInitialized) return;
-  customSelectsInitialized = true;
-  [elements.project, elements.voiceSelect].forEach(setupCustomSelect);
+function setupRouteCustomSelects(root = document) {
+  if (isLandingRoute) return;
+  root.querySelectorAll("select").forEach((select) => {
+    if (customSelects.has(select)) return;
+    if (select.matches("[data-audio-rate-control]")) {
+      select.value = String(state.playbackRate);
+    }
+    setupCustomSelect(select);
+  });
 }
 
 function showToast(message, isError = false) {
@@ -612,6 +616,7 @@ function loadLocalWorkspaceState(workspaceId) {
     state.playbackRate = [0.75, 1, 1.25, 1.5].includes(playbackRate) ? playbackRate : 1;
     document.querySelectorAll("[data-audio-rate-control]").forEach((control) => {
       control.value = String(state.playbackRate);
+      syncCustomSelect(control);
     });
   } catch (error) {
     elements.scriptDraftStatus.textContent = `Local browser data could not be loaded: ${error.message}`;
@@ -729,6 +734,7 @@ function renderJobs() {
     return;
   }
   elements.jobs.innerHTML = jobs.map(renderJob).join("");
+  setupRouteCustomSelects(elements.jobs);
   for (const job of jobs) {
     const card = elements.jobs.querySelector(`[data-job-id="${CSS.escape(job.id)}"]`);
     if (job.status === "completed" && card) void attachAudio(job, card);
@@ -978,11 +984,11 @@ function renderJob(job) {
         <audio class="generated-player" controls preload="none" aria-label="Generated narration audio"></audio>
         <div class="output-row">
           <span class="output-meta">${escapeHtml(duration)} <span>·</span> WAV</span>
-          <label class="audio-rate-control">Speed
+          <div class="audio-rate-control"><span>Speed</span>
             <select data-audio-rate-control aria-label="Generated audio playback speed">
               <option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
             </select>
-          </label>
+          </div>
           <button class="download-button" data-action="wav" type="button">↓ WAV</button>
           <button class="download-button" data-action="mp3" type="button">↓ MP3</button>
         </div>
@@ -1460,7 +1466,10 @@ document.addEventListener("change", (event) => {
       showToast(`Playback speed could not be saved on this device: ${error.message}`, true);
     }
   }
-  document.querySelectorAll("[data-audio-rate-control]").forEach((item) => { item.value = String(rate); });
+  document.querySelectorAll("[data-audio-rate-control]").forEach((item) => {
+    item.value = String(rate);
+    syncCustomSelect(item);
+  });
 });
 elements.authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
