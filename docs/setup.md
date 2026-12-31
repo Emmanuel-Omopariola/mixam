@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Windows PowerShell, Python 3.11+, Node.js, and npm.
-- Kaggle account with access to the private notebook `emmaculatex/mixam-gpu-diagnostic`.
+- Kaggle account with access to your configured notebook (`OWNER/NOTEBOOK-SLUG`).
 - The project's ignored root `.env` containing the raw `KAGGLE_API_TOKEN` value.
 
 The official Kaggle CLI accepts `KAGGLE_API_TOKEN` directly; it is not a legacy username/key JSON pair. Check the configured CLI/account without starting a GPU job:

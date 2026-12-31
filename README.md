@@ -1,69 +1,162 @@
 # Mixam
 
-Mixam is a mobile-first voice narration studio. It accepts a voice recording and its transcript, generates a short cloned-voice narration with Qwen3-TTS 0.6B Base on a Kaggle Tesla T4, and provides playback plus WAV/MP3 downloads.
+Mixam is a voice-cloning narration app. Record or upload a short voice sample,
+provide its exact transcript, write a narration script, and generate audio with
+Qwen3-TTS on Kaggle. Mixam prepares the job; you start GPU inference yourself
+with Kaggle's **Run All** button.
 
-## Start locally (Windows PowerShell)
+Only clone a voice you have permission to use.
 
-From the project root, install dependencies:
+## What it does
+
+- Records a voice sample in the browser or accepts an uploaded PCM WAV.
+- Accepts uploaded voice recordings up to 40 MiB; samples must be 2–30 seconds.
+- Saves the sample with its exact transcript and lets you write narration
+  scripts up to 12,000 characters.
+- Requires consent before sending a voice sample, transcript, and script for
+  Kaggle processing.
+- Stages a private, per-job Kaggle dataset and notebook, then opens the
+  notebook without starting it.
+- Tracks the manual handoff and retrieves the resulting WAV; the browser can
+  also export that audio as MP3.
+- Uses Supabase for workspace accounts, sessions, job metadata, and private
+  voice/audio storage when configured.
+
+## Requirements
+
+- Python 3.11 or newer
+- Node.js 18 or newer and npm
+- Supabase project for workspace sign-in and the complete Studio workflow
+- Kaggle account with access to the configured Mixam notebook for generation
+- Kaggle GPU access compatible with the notebook's Tesla T4 (`cuda:0`) checks
+
+No local GPU is needed for development. Inference currently runs in Kaggle.
+
+## Install and run locally
+
+From the repository root, create a virtual environment and install the Python
+and frontend dependencies:
 
 ```powershell
+py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-npm.cmd --prefix frontend install
+npm.cmd --prefix frontend ci
 ```
 
-Start the API and frontend in separate terminals:
+Configure local environment variables in the ignored root `.env` file when
+needed. See [Environment variables](#environment-variables); never commit that
+file or put backend secrets in frontend configuration.
+
+Run the API and frontend in separate terminals:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
 ```
 
 ```powershell
-npm.cmd --prefix frontend run dev -- --host 127.0.0.1 --port 8000
+npm.cmd --prefix frontend run dev -- --host 127.0.0.1
 ```
 
-Open `http://localhost:8000`. The browser uses the frontend server, which proxies `/api` to the backend on port 8001. The [Kaggle setup guide](http://localhost:8000/guide.html) explains account setup and the manual Run All flow. Local mode uses SQLite and has no sign-in; configure Supabase for separate user workspaces. Do not expose an unauthenticated local-mode server to a network.
+Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`).
+Vite proxies `/api` requests to the local API on port 8001.
 
-## Deploy to Cloudflare
+Without Supabase, the backend uses a local SQLite store for development, but
+workspace registration, sign-in, and protected Studio operations are
+unavailable. The local store and in-process job handling are for single-user
+development only; do not expose this mode to a network.
 
-The Cloudflare setup keeps the existing Python API intact: the frontend is a Git-connected Cloudflare Pages site, and the API runs in a Cloudflare Workers Container. Workers Containers require a Workers Paid plan and Docker for the first image deployment. The API container is ephemeral, so production must use Supabase for persistent accounts, sessions, jobs, and audio; do not deploy in local SQLite mode. The Worker uses a 1 GiB `basic` instance and currently lets it sleep after 20 minutes idle. Cloudflare bills active container resources and includes limited monthly use in the $5/month Workers Paid plan; usage beyond the included amounts costs extra. Review [Container pricing](https://developers.cloudflare.com/containers/platform/pricing/) before deployment.
+## Supabase setup
 
-1. In Cloudflare, create a Pages project from `Emmanuel-Omopariola/mixam`, using `main` as the production branch, `frontend` as the root directory, `npm run build` as the build command, and `dist` as the output directory. Name the Pages project `mixam` to match the default allowed browser origin in `wrangler.jsonc`; if you choose another name or add a custom domain, change `MIXAM_CORS_ORIGINS` there to the exact production origin(s).
-2. Apply and verify the Supabase migrations before accepting production users. Keep the existing `MIXAM_TOKEN_ENCRYPTION_KEY` value: changing it makes already-stored Kaggle credentials unreadable. Keep the existing `MIXAM_OWNER_LINK_KEY` if owner links are already in use.
-3. Sign in to Wrangler and deploy the API Worker from the repository root. Docker Desktop must be running:
+Create a Supabase project, then review and apply **all eight** SQL migrations
+in this order before enabling the Supabase-backed app:
 
-   ```powershell
-   npx wrangler@latest login
-   npx wrangler@latest deploy --config wrangler.jsonc
-   ```
+1. [`202606120001_mixam_core.sql`](supabase/migrations/202606120001_mixam_core.sql)
+2. [`202606120002_mixam_profiles_scripts.sql`](supabase/migrations/202606120002_mixam_profiles_scripts.sql)
+3. [`202606120003_mixam_workspaces.sql`](supabase/migrations/202606120003_mixam_workspaces.sql)
+4. [`202612280001_mixam_kaggle_recovery.sql`](supabase/migrations/202612280001_mixam_kaggle_recovery.sql)
+5. [`202612280002_mixam_long_narration.sql`](supabase/migrations/202612280002_mixam_long_narration.sql)
+6. [`202612300001_phase1_accounts_kaggle.sql`](supabase/migrations/202612300001_phase1_accounts_kaggle.sql)
+7. [`202612300002_owner_access_admin.sql`](supabase/migrations/202612300002_owner_access_admin.sql)
+8. [`202612300003_backend_only_privacy.sql`](supabase/migrations/202612300003_backend_only_privacy.sql)
 
-4. Add the following as **Worker secrets** with `npx wrangler@latest secret put NAME --config wrangler.jsonc`. Enter each value at the prompt; never put secrets in Git:
-   - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`), `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`), `MIXAM_TOKEN_ENCRYPTION_KEY`, and `MIXAM_OWNER_LINK_KEY`.
-   - Optional: `KAGGLE_API_TOKEN` only if the owner-managed/server Kaggle account is used. Each user can otherwise connect their own Kaggle token in Studio.
+The backend manages workspace names, access codes, and sessions; this is not a
+Supabase email/password sign-in flow. Access codes are stored as Argon2id
+hashes. The Supabase secret/service-role credential must stay on the backend.
+Voice references and generated audio use private storage buckets.
 
-   Set secrets before the first API request starts the container. `MIXAM_CORS_ORIGINS` is a non-secret Worker variable in `wrangler.jsonc`; include the exact Pages origin and any production custom domain.
-5. In Pages project **Settings → Variables and Secrets**, set `MIXAM_API_ORIGIN` to the API Worker origin (for example, `https://mixam-backend.<your-workers-subdomain>.workers.dev`) for production and redeploy. The Pages Function proxies `/api/*` on the same site, preserving the app’s session-cookie behavior. Add any preview origin to `MIXAM_CORS_ORIGINS` before testing API calls from that preview.
-6. Confirm `https://<your-pages-domain>/api/health` reports `"mode":"supabase"` and `"supabaseConfigured":true`, then test account sign-in, voice upload, and one manually-run Kaggle job. The first container start can take a few minutes. Kaggle GPU execution remains manual: users open Kaggle and press **Run All** themselves.
+## Environment variables
 
-Cloudflare Pages Git integration will build and publish frontend commits pushed to `main`. Deploy backend image/code changes separately with `npx wrangler@latest deploy --config wrangler.jsonc`. Review Cloudflare’s current [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/) and [Workers Containers](https://developers.cloudflare.com/containers/) documentation before deployment.
+Set values locally in the ignored root `.env` file, or in the relevant server
+environment. This guide lists **names only**:
 
-## Kaggle generation
+| Variable name(s) | Use |
+| --- | --- |
+| `SUPABASE_URL` | Enables the Supabase backend when used with one key from each pair below. |
+| `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY` | Supabase client key; use one. |
+| `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY` | Backend-only Supabase key; use one and keep it private. |
+| `KAGGLE_API_TOKEN` | Optional server-managed Kaggle account. A workspace can instead connect its own Kaggle token in Studio. |
+| `MIXAM_TOKEN_ENCRYPTION_KEY` | Encrypts stored workspace Kaggle tokens. |
+| `MIXAM_OWNER_LINK_KEY` | Enables the owner-link sign-in flow when an owner account is configured. |
+| `MIXAM_CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
+| `MIXAM_DATA_DIR` | Optional local data directory override. |
+| `MIXAM_STUCK_JOB_SECONDS` | Stale-job timing threshold. |
+| `MIXAM_API_ORIGIN` | Frontend Pages Function proxy target; not needed for local Vite development. |
 
-The ignored root `.env` must contain the raw `KAGGLE_API_TOKEN` environment token. The token stays on the backend and is never sent to the browser. Check access without starting a GPU job:
+Supabase is enabled only when `SUPABASE_URL`, one of the publishable/anon key
+names, and one of the secret/service-role key names are configured. Do not put
+the secret/service-role key, Kaggle token, encryption key, or owner-link key in
+frontend variables or source control.
 
-```powershell
-.\.venv\Scripts\python.exe scripts\kaggle.py auth-check
+## Manual Kaggle generation
+
+1. Sign in to a Supabase-backed Mixam workspace and connect a Kaggle account in
+   Studio, or configure the server-managed `KAGGLE_API_TOKEN`.
+2. Record or upload a 2–30 second PCM WAV and enter the exact words spoken.
+   Write a script of up to 12,000 characters and accept the voice-processing
+   consent.
+3. Mixam creates a private per-job Kaggle dataset and pushes the notebook with
+   `kernels push --no-run`. It does **not** start GPU inference automatically.
+4. Open the supplied Kaggle link and press **Run All**. Return to Mixam and
+   mark that you started the run.
+5. When the notebook finishes, Mixam validates and saves the job's WAV. If the
+   notebook's signed upload is unavailable, use the job's WAV upload control.
+   The signed upload path is available in Supabase mode.
+
+The notebook installs pinned `qwen-tts` dependencies at run time, loads the
+pinned Qwen3-TTS 0.6B Base model, and targets one Tesla T4 at `cuda:0`. Mixam
+keeps a single shared Kaggle job lease so concurrent jobs cannot overwrite the
+notebook's active job. Kaggle execution is user-started and is not an
+always-on worker.
+
+## Running on your own GPU
+
+Local GPU voice generation is **not implemented**. The GPU diagnostic script
+only checks hardware; it does not load the model or generate audio. Supporting
+local inference would require a local generation provider, model/runtime
+dependency and weight management, GPU selection and memory checks, input and
+output handling, persistence, and tests for the local provider. Until that is
+built, use the manual Kaggle flow.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[React and Vite frontend]
+    API[FastAPI backend]
+    DB[Supabase database and private storage]
+    CLI[Official Kaggle CLI]
+    Notebook[Qwen3-TTS notebook on Kaggle GPU]
+
+    Browser -->|workspace access and consented job| API
+    API <--> DB
+    API -->|private dataset and push --no-run| CLI
+    CLI --> Notebook
+    User[User presses Run All] --> Notebook
+    Notebook -->|job-scoped WAV upload| DB
+    DB -->|validated output| API
+    API -->|audio for preview and download| Browser
 ```
-
-The Kaggle kernel `emmaculatex/mixam-gpu-diagnostic` is configured for a Tesla T4 and uses only `cuda:0`. Manual Run All mode is the default: the backend stages a private per-job dataset, pushes the notebook without running it, and provides an external Kaggle link. Start the run yourself with **Run All**; Mixam does not start GPU work automatically. In Supabase mode, the notebook receives a two-hour signed upload capability scoped to that job's WAV; the app confirms the object and job ID before marking it Done and deleting the dataset. If the notebook cannot upload, use the per-job WAV upload in Mixam.
-
-In the studio, record or upload a 2–30 second PCM WAV, enter its exact transcript, write up to 12,000 characters of narration, and explicitly consent to the temporary Kaggle processing. The notebook installs pinned `qwen-tts==0.1.1`, downloads the pinned `Qwen/Qwen3-TTS-12Hz-0.6B-Base` weights once in Kaggle, then splits narration at sentence ends and generates each part with the same voice reference. It saves each finished part, joins them into one WAV, and writes inference metrics and logs. Ten minutes of mono 24 kHz PCM16 WAV is about 28.8 MB; the configured global per-file limit is 52,428,800 bytes (50 MiB), and the `generated-audio` bucket has no lower cap. The project's total storage quota and current usage could not be read from the Management API. Canceling a Kaggle run does not fail the Mixam job or remove its dataset; after Kaggle visibly confirms it stopped, return that same job to queued or use its website WAV upload. Use the Studio dashboard's readiness checks and job filters to manage your own manual handoffs.
-
-## Supabase (optional)
-
-Apply the existing migrations in order, including `supabase/migrations/202612280001_mixam_kaggle_recovery.sql`, before enabling the live Supabase integration. Review migrations in Supabase before applying them. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to the root `.env`; the service-role key is backend-only. When configured, the UI uses workspace access codes, and project/job metadata plus voice and generated audio use private Supabase storage. Without these settings, Mixam operates in local development mode; the signed Kaggle upload path is available only with Supabase.
-
-The long-narration database update is in `supabase/migrations/202612280002_mixam_long_narration.sql`. Review and apply it manually after the existing migrations; it is not applied automatically.
 
 ## Checks
 
@@ -72,13 +165,16 @@ The long-narration database update is in `supabase/migrations/202612280002_mixam
 npm.cmd --prefix frontend run build
 ```
 
+These checks do not prove a Kaggle voice-generation run succeeded. Confirm a
+completed run and a non-empty retrieved WAV before treating inference as
+validated.
+
 ## Project layout
 
-- `frontend/` — responsive recording, script, output playback, WAV and MP3 export.
-- `backend/` — API, local development persistence, optional Supabase gateway, and Kaggle job provider.
-- `gpu-worker/kaggle/` — Qwen3-TTS notebook and private kernel configuration.
-- `scripts/` — official Kaggle CLI helper.
-- `supabase/migrations/` — private database/storage schema and row-level security.
-- `docs/` — setup and provider architecture.
-
-No voice-cloning generation has been confirmed unless an actual non-empty WAV is retrieved from a Kaggle run. Kaggle notebook generation requires a consented personal voice sample and transcript.
+- `frontend/` — React/Vite landing page and Studio interface.
+- `backend/` — FastAPI API, local development store, Supabase integration, and
+  Kaggle job orchestration.
+- `gpu-worker/kaggle/` — Kaggle notebook and kernel metadata.
+- `scripts/` — Kaggle CLI helper.
+- `supabase/migrations/` — database, account, job, and storage schema.
+- `docs/` — architecture and setup notes.
