@@ -86,6 +86,7 @@ const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function run(canvas, ratio, fragmentShader, extra, prepare) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true });
+  renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(devicePixelRatio, ratio));
   const target = () => new THREE.WebGLRenderTarget(320, 200,
     { type: THREE.HalfFloatType, depthBuffer: false });
@@ -114,7 +115,10 @@ function run(canvas, ratio, fragmentShader, extra, prepare) {
   function frame(now) {
     raf = requestAnimationFrame(frame);
     if (now - moved > 3500) {          // nothing moving: clear once and rest
-      if (!clean) [read, write, null].forEach(t => { renderer.setRenderTarget(t); renderer.clear(); });
+      if (!clean) {
+        [read, write, null].forEach(t => { renderer.setRenderTarget(t); renderer.clear(); });
+        canvas.style.opacity = '0';
+      }
       clean = true;
       return;
     }
@@ -147,6 +151,7 @@ function run(canvas, ratio, fragmentShader, extra, prepare) {
     mesh.material = viewer;
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
+    canvas.style.opacity = '1';
   }
   raf = requestAnimationFrame(frame);
 
@@ -164,7 +169,7 @@ export function liquidPage(selector = '.how-card') {
   if (still()) return () => {};
   const canvas = document.createElement('canvas');
   canvas.style.cssText =
-    'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999';
+    'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;opacity:0';
   document.body.append(canvas);
   const holes = [0, 1, 2, 3].map(() => new THREE.Vector4());
   return run(canvas, 1, surface, { uHoles: { value: holes } }, () => {
@@ -183,7 +188,7 @@ export function liquid(media) {
   if (still()) return () => {};
   const canvas = document.createElement('canvas');
   canvas.style.cssText =
-    'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+    'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;opacity:0';
   media.after(canvas);
   const isVideo = media.tagName === 'VIDEO';
   const texture = isVideo ? new THREE.VideoTexture(media) : new THREE.Texture(media);
