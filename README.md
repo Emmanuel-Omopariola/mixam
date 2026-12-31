@@ -22,9 +22,30 @@ Start the API and frontend in separate terminals:
 npm.cmd --prefix frontend run dev -- --host 127.0.0.1 --port 8000
 ```
 
-Open `http://localhost:8000`. The browser uses the frontend server, which proxies `/api` to the backend on port 8001. The in-app [Kaggle setup guide](http://localhost:8000/guide) explains account setup and the manual Run All flow. Local mode uses SQLite and has no sign-in; configure Supabase for separate user workspaces. Do not expose an unauthenticated local-mode server to a network.
+Open `http://localhost:8000`. The browser uses the frontend server, which proxies `/api` to the backend on port 8001. The [Kaggle setup guide](http://localhost:8000/guide.html) explains account setup and the manual Run All flow. Local mode uses SQLite and has no sign-in; configure Supabase for separate user workspaces. Do not expose an unauthenticated local-mode server to a network.
 
-For a production frontend deployment, configure the host to serve the SPA entry point for `/guide`, `/login`, `/studio`, and `/owner/*`, and proxy `/api/*` to the FastAPI service on the same site. Keep the frontend and API on one origin so the HttpOnly session cookie works as intended. Deploy only after applying and verifying the reviewed Supabase migrations.
+## Deploy to Cloudflare
+
+The Cloudflare setup keeps the existing Python API intact: the frontend is a Git-connected Cloudflare Pages site, and the API runs in a Cloudflare Workers Container. Workers Containers require a Workers Paid plan and Docker for the first image deployment. The API container is ephemeral, so production must use Supabase for persistent accounts, sessions, jobs, and audio; do not deploy in local SQLite mode. The Worker uses a 1 GiB `basic` instance and currently lets it sleep after 20 minutes idle. Cloudflare bills active container resources and includes limited monthly use in the $5/month Workers Paid plan; usage beyond the included amounts costs extra. Review [Container pricing](https://developers.cloudflare.com/containers/platform/pricing/) before deployment.
+
+1. In Cloudflare, create a Pages project from `Emmanuel-Omopariola/mixam`, using `main` as the production branch, `frontend` as the root directory, `npm run build` as the build command, and `dist` as the output directory. Name the Pages project `mixam` to match the default allowed browser origin in `wrangler.jsonc`; if you choose another name or add a custom domain, change `MIXAM_CORS_ORIGINS` there to the exact production origin(s).
+2. Apply and verify the Supabase migrations before accepting production users. Keep the existing `MIXAM_TOKEN_ENCRYPTION_KEY` value: changing it makes already-stored Kaggle credentials unreadable. Keep the existing `MIXAM_OWNER_LINK_KEY` if owner links are already in use.
+3. Sign in to Wrangler and deploy the API Worker from the repository root. Docker Desktop must be running:
+
+   ```powershell
+   npx wrangler@latest login
+   npx wrangler@latest deploy --config wrangler.jsonc
+   ```
+
+4. Add the following as **Worker secrets** with `npx wrangler@latest secret put NAME --config wrangler.jsonc`. Enter each value at the prompt; never put secrets in Git:
+   - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`), `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`), `MIXAM_TOKEN_ENCRYPTION_KEY`, and `MIXAM_OWNER_LINK_KEY`.
+   - Optional: `KAGGLE_API_TOKEN` only if the owner-managed/server Kaggle account is used. Each user can otherwise connect their own Kaggle token in Studio.
+
+   Set secrets before the first API request starts the container. `MIXAM_CORS_ORIGINS` is a non-secret Worker variable in `wrangler.jsonc`; include the exact Pages origin and any production custom domain.
+5. In Pages project **Settings → Variables and Secrets**, set `MIXAM_API_ORIGIN` to the API Worker origin (for example, `https://mixam-backend.<your-workers-subdomain>.workers.dev`) for production and redeploy. The Pages Function proxies `/api/*` on the same site, preserving the app’s session-cookie behavior. Add any preview origin to `MIXAM_CORS_ORIGINS` before testing API calls from that preview.
+6. Confirm `https://<your-pages-domain>/api/health` reports `"mode":"supabase"` and `"supabaseConfigured":true`, then test account sign-in, voice upload, and one manually-run Kaggle job. The first container start can take a few minutes. Kaggle GPU execution remains manual: users open Kaggle and press **Run All** themselves.
+
+Cloudflare Pages Git integration will build and publish frontend commits pushed to `main`. Deploy backend image/code changes separately with `npx wrangler@latest deploy --config wrangler.jsonc`. Review Cloudflare’s current [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/) and [Workers Containers](https://developers.cloudflare.com/containers/) documentation before deployment.
 
 ## Kaggle generation
 

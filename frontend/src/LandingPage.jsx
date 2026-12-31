@@ -732,7 +732,7 @@ export default function LandingPage() {
   const voiceImageRef = useRef(null);
   const scrollThumbRef = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [soundOn, setSoundOn] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => Boolean(window.mixamSound?.on));
   const [loading, setLoading] = useState(true);
   const [loadValue, setLoadValue] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -1202,34 +1202,8 @@ export default function LandingPage() {
 
   const closeMenu = () => setMenuOpen(false);
 
-  const playSoftTone = () => {
-    if (!soundOn) return;
-    try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return;
-      const audio = new AudioContext();
-      const oscillator = audio.createOscillator();
-      const gain = audio.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(520, audio.currentTime);
-      oscillator.frequency.exponentialRampToValueAtTime(680, audio.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.025, audio.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.12);
-      oscillator.connect(gain);
-      gain.connect(audio.destination);
-      oscillator.start();
-      oscillator.stop(audio.currentTime + 0.12);
-      oscillator.addEventListener("ended", () => audio.close());
-    } catch {
-      // Interface audio is optional and is never required for navigation.
-    }
-  };
-
   const toggleSound = () => {
-    setSoundOn((activeNow) => {
-      if (!activeNow) window.setTimeout(playSoftTone, 0);
-      return !activeNow;
-    });
+    setSoundOn(Boolean(window.mixamSound?.toggle()));
   };
 
   return (
@@ -1264,14 +1238,14 @@ export default function LandingPage() {
           </button>
           <StudioLink
             className="nav-pill nav-pill-dark"
-            onNavigate={() => { closeMenu(); playSoftTone(); }}
+            onNavigate={closeMenu}
           >OPEN STUDIO <span aria-hidden="true">•</span></StudioLink>
           <button
             className="nav-pill nav-pill-soft menu-toggle"
             type="button"
             aria-expanded={menuOpen}
             aria-controls="landing-menu"
-            onClick={() => { setMenuOpen((open) => !open); playSoftTone(); }}
+            onClick={() => setMenuOpen((open) => !open)}
             data-magnetic
           >
             MENU <span aria-hidden="true">••</span>
@@ -1284,11 +1258,11 @@ export default function LandingPage() {
           aria-hidden={!menuOpen}
         >
           <a href="#voice-transition" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} data-magnetic>THE VOICE <span aria-hidden="true">↘</span></a>
-          <a href="/guide" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} data-magnetic>SETUP GUIDE <span aria-hidden="true">↗</span></a>
+          <a href="/guide.html" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} data-magnetic>GUIDE <span aria-hidden="true">↗</span></a>
           <StudioLink
             className="menu-studio-link"
             tabIndex={menuOpen ? 0 : -1}
-            onNavigate={() => { closeMenu(); playSoftTone(); }}
+            onNavigate={closeMenu}
           >OPEN STUDIO <span aria-hidden="true">↗</span></StudioLink>
         </nav>
       </header>
@@ -1390,7 +1364,7 @@ export default function LandingPage() {
         <nav className="footer-links" aria-label="Footer">
           <a href="#how-title">How it works</a>
           <a href="#faq-title">FAQ</a>
-          <a href="/guide">Setup guide</a>
+          <a href="/guide.html">Guide</a>
           <StudioLink onNavigate={closeMenu}>Open studio</StudioLink>
         </nav>
         <p className="footer-permission">Only clone a voice you have permission to use.</p>

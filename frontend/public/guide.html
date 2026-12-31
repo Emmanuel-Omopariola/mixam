@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MIXAM</title>
+<link rel="icon" href="favicon.svg">
+<style>
+@font-face{font-family:GS;src:url(fonts/general-sans-regular.woff2);font-weight:400}
+@font-face{font-family:GS;src:url(fonts/general-sans-medium.woff2);font-weight:500}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:#F0F1FA;font:400 17px/1.5 GS,system-ui,sans-serif}
+h1,h2{font-weight:500;letter-spacing:-.04em;line-height:.95}
+a,button{font:inherit;color:inherit;text-decoration:none;border:0;background:none;cursor:pointer}
+nav{position:fixed;inset:16px 16px auto;z-index:9;display:flex;gap:8px}
+nav a:first-child{margin-right:auto}
+.pill{display:inline-block;padding:12px 20px;border-radius:99px;background:#E4E6EF;color:#000;font-size:14px;font-weight:500;transition:transform .15s}
+.pill:active{transform:scale(.92)}
+.dark{background:#2B2E3A;color:#fff}
+#count{position:fixed;right:20px;bottom:14px;z-index:9;font-size:clamp(24px,4vw,56px);color:#fff;mix-blend-mode:difference;pointer-events:none}
+.tide{position:relative;min-height:100svh;background:#1A2FFB;color:#fff;overflow:hidden;padding:17vh 5vw}
+canvas{position:absolute;left:0;bottom:0;width:100%;height:45%}
+h1{font-size:clamp(52px,12vw,190px);text-transform:uppercase}
+h1 div:last-of-type{text-align:right}
+h1 span{display:inline-block;white-space:pre;animation:rise .9s cubic-bezier(.2,.8,.2,1) both}
+@keyframes rise{from{transform:translateY(100%) rotate(9deg);opacity:0}}
+.tide p,.tide .pill{position:relative;z-index:1;margin-top:28px;max-width:36ch}
+.step{position:sticky;top:0;height:100svh;display:grid;place-items:center;padding:76px 14px 14px;perspective:1400px}
+.card{width:min(1100px,100%);height:100%;max-height:640px;overflow:auto;scrollbar-width:none;-ms-overflow-style:none;display:grid;grid-template-columns:1fr 1.1fr;gap:28px;padding:clamp(22px,5vw,60px);border-radius:32px;background:#fff;box-shadow:0 -18px 60px #00002833;transform-origin:50% 0}
+.card::-webkit-scrollbar{display:none}
+.step:nth-child(3n+2) .card{background:#1A2FFB;color:#fff}
+.step:nth-child(3n) .card{background:#000;color:#fff}
+.card b{align-self:end;font-size:clamp(90px,21vw,280px);font-weight:500;line-height:.8;letter-spacing:-.07em}
+h2{font-size:clamp(32px,4.6vw,62px);margin-bottom:22px}
+li{list-style:none;border-top:1px dotted}
+li button{display:flex;gap:14px;width:100%;padding:12px 0;text-align:left;transition:transform .25s,opacity .25s}
+li button:hover{transform:translateX(8px)}
+li button::before{content:'';flex:none;width:18px;height:18px;margin-top:4px;border:1.5px solid;border-radius:50%;transition:.3s}
+li .done{opacity:.5;text-decoration:line-through}
+li .done::before{background:currentColor;transform:scale(1.2)}
+.card .pill{margin-top:18px}
+.help{padding:14vh 5vw}
+.help h2{font-size:clamp(48px,9vw,130px)}
+details{border-top:1px solid #c9ccdd}
+summary{padding:24px 14px;font-size:clamp(20px,3vw,32px);cursor:pointer;background:linear-gradient(#1A2FFB,#1A2FFB) bottom/100% 0 no-repeat;transition:.35s}
+summary:hover,summary:focus-visible{background-size:100% 100%;color:#fff}
+details p{padding:16px 14px 24px}
+@media(max-width:700px){.card{grid-template-columns:1fr;gap:12px;font-size:15px}.card b{font-size:80px;align-self:start}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.step{position:static;height:auto}}
+</style>
+
+<nav><a class="pill" href="/">MIXAM</a><button class="pill" id="sound"></button><a class="pill dark" href="/">Back to site</a></nav>
+<div id="count"></div>
+
+<header class="tide">
+  <h1 aria-label="From voice to narration"><div>From voice</div><div>to narration</div></h1>
+  <p>Nine steps, about your own free Kaggle account. Tap each line as you finish it.</p>
+  <a class="pill" href="#steps">Start ↓</a>
+  <canvas></canvas>
+</header>
+
+<main id="steps"></main>
+
+<section class="help">
+  <h2>Stuck?</h2>
+  <details><summary>No GPU or Internet option</summary><p>Verify your phone number on Kaggle first.</p></details>
+  <details><summary>My token is rejected</summary><p>Generate a new token and connect again.</p></details>
+  <details><summary>Run finished, no audio in Mixam</summary><p>Download the WAV from the notebook output and upload it in Mixam.</p></details>
+  <details><summary>The run failed</summary><p>Open the notebook’s logs on Kaggle and read the last error.</p></details>
+  <details><summary>I’m out of hours</summary><p>Kaggle gives about 30 GPU hours a week, resetting Saturday 00:00 UTC. Your exact figure is in Kaggle Settings.</p></details>
+  <details><summary>Kaggle’s rules</summary><p>Kaggle says its free computers are for machine learning and data science, and other workloads may be stopped or lead to action on an account. Read its current rules before relying on it.</p></details>
+</section>
+
+<footer class="tide"><h1><div>Now make</div><div>it talk</div></h1><a class="pill" href="/">Open Mixam</a><canvas></canvas></footer>
+
+<script src="/click.js"></script>
+<script>
+const steps = [
+ ['Make your Mixam account', 'Press Open studio, then Create an account|Type your name|Create a code of 8 or more characters. There is no reset, so keep it safe'],
+ ['Create a Kaggle account', 'Go to kaggle.com and press Register|Sign up with Google or email|Confirm your email if asked', 'https://www.kaggle.com'],
+ ['Verify your phone', 'On Kaggle, press your picture, then Settings|Open Phone verification|Drop the first 0 (Nigeria: +234 803…)|Type the SMS code. Virtual numbers are often refused'],
+ ['Get your API token', 'Open Kaggle Settings, then API|Press Generate New Token and name it Mixam|Copy it straight away|Keep it private, like a password', 'https://www.kaggle.com/settings/api'],
+ ['Connect Kaggle', 'In the studio, open Connect your Kaggle account|Paste the token and press Verify and connect|Check that the username is yours'],
+ ['Save your voice', 'Record or upload 2 to 30 seconds of PCM WAV|One speaker in a quiet room|Type exactly what is said|Only use a voice you have permission to use'],
+ ['Write your script', 'Up to 12,000 characters|Start with a short test|Press Generate voice'],
+ ['Run it on Kaggle', 'Press Open Kaggle on the ready job|In Session options, choose GPU T4 x2|Turn Internet on|Press Run All once and keep the tab open|Stop the session when it finishes'],
+ ['Listen and download', 'Go back to Mixam|Play your narration|Download WAV or MP3']
+];
+let done = [];
+try { done = JSON.parse(localStorage.mixamGuide || '[]'); } catch {}
+const main = document.getElementById('steps');
+main.innerHTML = steps.map(([title, lines, link], i) => `<section class="step"><article class="card"><b>0${i + 1}</b><div><h2>${title}</h2><ul>${
+  lines.split('|').map((line, j) => `<li><button data-id="${i}.${j}" class="${done.includes(i + '.' + j) ? 'done' : ''}" aria-pressed="${done.includes(i + '.' + j)}">${line}</button></li>`).join('')
+}</ul>${link ? `<button class="pill" data-copy="${link}">Copy link</button>` : ''}</div></article></section>`).join('');
+
+main.addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.copy) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; }
+    catch { b.textContent = b.dataset.copy; }
+    return;
+  }
+  b.setAttribute('aria-pressed', b.classList.toggle('done'));
+  done = [...main.querySelectorAll('.done')].map(x => x.dataset.id);
+  try { localStorage.mixamGuide = JSON.stringify(done); } catch {}
+});
+
+const sound = document.getElementById('sound');
+const label = () => sound.textContent = mixamSound.on ? 'Sound on' : 'Sound off';
+sound.onclick = () => { mixamSound.toggle(); label(); };
+label();
+
+document.querySelectorAll('h1 div').forEach((line, row) => {
+  line.innerHTML = [...line.textContent].map((c, i) =>
+    `<span style="animation-delay:${row * .25 + i * .035}s">${c}</span>`).join('');
+});
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cards = [...main.children], count = document.getElementById('count');
+const clamp = v => Math.min(1, Math.max(0, v));
+function scrolled() {
+  let now = 0;
+  cards.forEach((step, i) => {
+    const top = step.getBoundingClientRect().top;
+    if (top < innerHeight / 2) now = i + 1;
+    if (still) return;
+    const enter = clamp(top / innerHeight);
+    const cover = cards[i + 1] ? clamp(1 - cards[i + 1].getBoundingClientRect().top / innerHeight) : 0;
+    step.firstChild.style.transform = `translateY(${-cover * 26}px) rotateX(${enter * 30}deg) scale(${1 - cover * .1 - enter * .08})`;
+    step.firstChild.style.filter = `brightness(${1 - cover * .45})`;
+  });
+  count.textContent = now ? `0${now} / 09` : '';
+}
+addEventListener('scroll', scrolled, { passive: true });
+addEventListener('resize', scrolled);
+scrolled();
+
+document.querySelectorAll('canvas').forEach(canvas => {
+  const g = canvas.getContext('2d');
+  let mx = -999, my = -999;
+  canvas.parentNode.addEventListener('pointermove', e => {
+    const r = canvas.getBoundingClientRect(); mx = e.clientX - r.left; my = e.clientY - r.top;
+  });
+  (function draw(t) {
+    if (!still) requestAnimationFrame(draw);
+    const r = canvas.getBoundingClientRect();
+    if (!still && (r.bottom < 0 || r.top > innerHeight)) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = g.strokeStyle = '#fff';
+    for (let x = 0, i = 0; x < w + 22; x += 22) {
+      const top = h * .45 + Math.sin(x * .008 + t * .0012) * 55 + Math.sin(x * .021 - t * .0018) * 22;
+      for (let y = top; y < h; y += 22, i++) {
+        const dx = x - mx, dy = y - my, d = Math.hypot(dx, dy) || 1, push = Math.max(0, 110 - d) / d * .8;
+        const X = x + dx * push, Y = y + dy * push, s = 1.5 + Math.min(3, (y - top) / 60);
+        g.beginPath();
+        if (i % 3 === 0) { g.arc(X, Y, s, 0, 7); g.fill(); }
+        else if (i % 3 === 1) g.fillRect(X - s, Y - s, s * 2, s * 2);
+        else { g.moveTo(X - s, Y); g.lineTo(X + s, Y); g.moveTo(X, Y - s); g.lineTo(X, Y + s); g.stroke(); }
+      }
+    }
+  })(0);
+});
+</script>
+</html>

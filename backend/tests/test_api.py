@@ -652,6 +652,26 @@ class WorkspaceAccessTests(unittest.TestCase):
                     self.assertEqual(signed_out.status_code, 200, signed_out.text)
                     self.assertEqual(client.get("/api/auth/session").status_code, 401)
 
+    def test_forwarded_https_is_trusted_only_from_container(self) -> None:
+        for base_url, expected_secure in (
+            ("http://container", True),
+            ("http://mixam.invalid", False),
+        ):
+            fake_supabase = FakeWorkspaceSupabase()
+            with patch.object(main, "SUPABASE", fake_supabase):
+                with TestClient(app, base_url=base_url) as client:
+                    signed_up = client.post(
+                        "/api/auth/signup",
+                        json={"name": "Forwarded Cookie Test", "code": "cookie-code-123"},
+                        headers={"x-forwarded-proto": "https"},
+                    )
+
+            self.assertEqual(signed_up.status_code, 200, signed_up.text)
+            self.assertEqual(
+                "; secure" in signed_up.headers["set-cookie"].lower(),
+                expected_secure,
+            )
+
     def test_private_owner_login_preserves_code_and_blocks_public_access(self) -> None:
         fake_supabase = FakeWorkspaceSupabase()
         original_salt = fake_supabase.owner_account["code_salt"]

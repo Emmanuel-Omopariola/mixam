@@ -1,0 +1,35 @@
+{
+  "name": "mixam-backend",
+  "main": "backend/cloudflare/worker.js",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": true,
+  "vars": {
+    "MIXAM_CORS_ORIGINS": "https://mixam.pages.dev"
+  },
+  "containers": [
+    {
+      "class_name": "MixamApiContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./Dockerfile",
+          "build_context": "."
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MIXAM_API",
+        "class_name": "MixamApiContainer"
+      }
+    ]
+  },
+  "exports": {
+    "MixamApiContainer": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}

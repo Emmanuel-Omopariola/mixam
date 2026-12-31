@@ -541,7 +541,10 @@ def _read_login_code(value: Any) -> str:
 
 
 def _session_cookie_secure(request: Request) -> bool:
-    return request.url.scheme.casefold() == "https"
+    return request.url.scheme.casefold() == "https" or (
+        request.url.hostname == "container"
+        and request.headers.get("x-forwarded-proto", "").casefold() == "https"
+    )
 
 
 def _issue_workspace_session(

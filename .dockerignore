@@ -3,14 +3,16 @@
 owner-link.txt
 supabase/.temp
 frontend/dist
+frontend
+backend/tests
 backup
 backups
 *.bak
 *.backup
 .git
+.github
 .venv
 venv
 __pycache__
 *.py[cod]
 backend/data
-frontend/node_modules
