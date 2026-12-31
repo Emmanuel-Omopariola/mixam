@@ -78,21 +78,6 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
   outline-offset: 4px;
 }
 
-.preloader {
-  position: fixed;
-  z-index: 1000;
-  inset: 0;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: end;
-  padding: 28px var(--gutter);
-  color: #fff;
-  background: var(--pill-dark);
-}
-
-.preloader span { font-size: 12px; font-weight: 500; letter-spacing: .14em; }
-.preloader strong { font-size: clamp(56px, 10vw, 140px); font-weight: 400; line-height: .82; letter-spacing: -.08em; }
-
 .plus-grid {
   position: fixed;
   z-index: 0;
@@ -431,7 +416,6 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
 }
 
 @media (max-width: 700px) {
-  .preloader { padding-inline: 20px; }
   .site-nav { top: 10px; min-height: 52px; padding-left: 14px; }
   .wordmark { font-size: 15px; }
   .nav-actions { gap: 5px; }
@@ -897,6 +881,7 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
     align-items: center;
     gap: 30px;
     padding: 140px 24px 160px;
+    will-change: auto;
   }
 
   .how-heading {
@@ -922,8 +907,8 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
     min-height: 0;
     flex-direction: column;
     align-items: center;
-    gap: 96px;
-    padding: 64px 0;
+    gap: 24px;
+    padding: 24px 0;
     overflow: visible;
   }
 
@@ -936,11 +921,14 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
   .how-card {
     width: 100%;
     height: 100%;
+    transform: none;
+    transform-style: flat;
     box-shadow: 2px 2px 0 #d9ddf3, 4px 4px 0 #c7ccea, 6px 6px 0 #b5bce1,
       18px 26px 36px rgba(0, 0, 40, .35);
   }
 
   .card-tilt.alt .how-card {
+    transform: none;
     box-shadow: -2px 2px 0 #d9ddf3, -4px 4px 0 #c7ccea, -6px 6px 0 #b5bce1,
       -18px 26px 36px rgba(0, 0, 40, .35);
   }

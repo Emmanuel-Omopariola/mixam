@@ -1810,7 +1810,7 @@ async function initialize() {
   }
   if (isLandingRoute) {
     elements.app.dataset.route = "landing";
-    if (document.querySelector("#landing-root .preloader")) {
+    if (document.querySelector("#landing-root .public-landing")) {
       elements.routeLoading.classList.add("hidden");
     } else {
       window.addEventListener(

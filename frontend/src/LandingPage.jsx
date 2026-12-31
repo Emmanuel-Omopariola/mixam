@@ -380,12 +380,17 @@ function HowCards() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return undefined;
+    const mobile = window.matchMedia("(max-width: 700px)");
     const wrappers = Array.from(container.querySelectorAll(".card-tilt"));
     const disposers = [];
     wrappers.forEach((wrap) => {
       const card = wrap.firstElementChild;
       if (!card) return;
       const move = (event) => {
+        if (mobile.matches) {
+          card.style.removeProperty("transform");
+          return;
+        }
         const bounds = wrap.getBoundingClientRect();
         const x = (event.clientX - bounds.left) / bounds.width - .5;
         const y = (event.clientY - bounds.top) / bounds.height - .5;
@@ -401,7 +406,12 @@ function HowCards() {
         ["pointerleave", "pointerup", "pointercancel"].forEach((type) => wrap.removeEventListener(type, reset));
       });
     });
+    const clearMobileTilt = () => {
+      if (mobile.matches) wrappers.forEach((wrap) => wrap.firstElementChild?.style.removeProperty("transform"));
+    };
+    mobile.addEventListener("change", clearMobileTilt);
     return () => {
+      mobile.removeEventListener("change", clearMobileTilt);
       disposers.forEach((dispose) => dispose());
     };
   }, []);
@@ -733,8 +743,6 @@ export default function LandingPage() {
   const scrollThumbRef = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => Boolean(window.mixamSound?.on));
-  const [loading, setLoading] = useState(true);
-  const [loadValue, setLoadValue] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(() =>
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
@@ -808,57 +816,6 @@ export default function LandingPage() {
       active = false;
       observer.disconnect();
       cleanup();
-    };
-  }, []);
-
-  useEffect(() => {
-    const start = performance.now();
-    let frame = 0;
-    let active = true;
-    let timeout;
-
-    const count = (time) => {
-      if (!active) return;
-      const progress = Math.min(.95, (time - start) / 4000);
-      setLoadValue(Math.round(progress * 100));
-      frame = requestAnimationFrame(count);
-    };
-    frame = requestAnimationFrame(count);
-
-    const video = heroVideoRef.current;
-    const videoReady = new Promise((resolve) => {
-      if (!video || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        resolve();
-        return;
-      }
-      video.addEventListener("loadeddata", resolve, { once: true });
-      video.addEventListener("error", resolve, { once: true });
-      video.preload = "auto";
-      video.load();
-    });
-    const headsetAssetReady = import("./headset-scene.js")
-      .then(({ loadHeadsetAsset }) => loadHeadsetAsset())
-      .catch((error) => {
-        console.error("Could not preload the headset asset.", error);
-      });
-
-    let settled = false;
-    const finish = () => {
-      if (settled || !active) return;
-      settled = true;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      if (timeout) window.clearTimeout(timeout);
-      setLoadValue(100);
-      setLoading(false);
-    };
-    Promise.allSettled([videoReady, headsetAssetReady]).then(finish);
-    timeout = window.setTimeout(finish, 4000);
-
-    return () => {
-      active = false;
-      if (frame) cancelAnimationFrame(frame);
-      if (timeout) window.clearTimeout(timeout);
     };
   }, []);
 
@@ -1117,23 +1074,25 @@ export default function LandingPage() {
               });
           }
 
-          gsap.fromTo(".card-tilt",
-            { rotationY: -18, rotationZ: -5, y: 48, opacity: 0 },
-            {
-              rotationY: 0,
-              rotationZ: 0,
-              y: 0,
-              opacity: 1,
-              duration: 0.65,
-              stagger: 0.12,
-              ease: "power3.out",
-              scrollTrigger: {
-                trigger: ".how-scene",
-                start: "top 65%",
-                once: true
+          if (!mobile) {
+            gsap.fromTo(".card-tilt",
+              { rotationY: -18, rotationZ: -5, y: 48, opacity: 0 },
+              {
+                rotationY: 0,
+                rotationZ: 0,
+                y: 0,
+                opacity: 1,
+                duration: 0.65,
+                stagger: 0.12,
+                ease: "power3.out",
+                scrollTrigger: {
+                  trigger: ".how-scene",
+                  start: "top 65%",
+                  once: true
+                }
               }
-            }
-          );
+            );
+          }
 
           scrollTrigger.create({
             trigger: ".voice-transition",
@@ -1208,12 +1167,6 @@ export default function LandingPage() {
 
   return (
     <div className="public-landing">
-      {loading && (
-        <div className="preloader" role="status" aria-label={`Loading ${loadValue}%`}>
-          <span>MIXAM</span>
-          <strong>{String(loadValue).padStart(3, "0")}</strong>
-        </div>
-      )}
       <div className="landing-scroll-progress" aria-hidden="true">
         <span ref={scrollThumbRef} />
       </div>
