@@ -383,9 +383,16 @@ function HowCards() {
     const mobile = window.matchMedia("(max-width: 700px), (hover: none), (pointer: coarse)");
     const wrappers = Array.from(container.querySelectorAll(".card-tilt"));
     const disposers = [];
+    const visibilityObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        entry.target.classList.toggle("is-in-view", !mobile.matches || entry.isIntersecting);
+      });
+    }, { threshold: 0.25, rootMargin: "0px 0px -10% 0px" });
+
     wrappers.forEach((wrap) => {
       const card = wrap.firstElementChild;
       if (!card) return;
+      visibilityObserver.observe(wrap);
       const move = (event) => {
         if (mobile.matches) {
           card.style.removeProperty("transform");
@@ -407,11 +414,15 @@ function HowCards() {
       });
     });
     const clearMobileTilt = () => {
-      if (mobile.matches) wrappers.forEach((wrap) => wrap.firstElementChild?.style.removeProperty("transform"));
+      wrappers.forEach((wrap) => {
+        wrap.firstElementChild?.style.removeProperty("transform");
+        wrap.classList.toggle("is-in-view", !mobile.matches || wrap.getBoundingClientRect().top < window.innerHeight * .9);
+      });
     };
     mobile.addEventListener("change", clearMobileTilt);
     return () => {
       mobile.removeEventListener("change", clearMobileTilt);
+      visibilityObserver.disconnect();
       disposers.forEach((dispose) => dispose());
     };
   }, []);

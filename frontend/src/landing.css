@@ -913,6 +913,7 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
   }
 
   .card-tilt {
+    perspective: 1100px;
     width: min(82vw, 340px);
     height: clamp(440px, 128vw, 520px);
     min-height: 0;
@@ -921,21 +922,50 @@ html.landing-scroll-hidden::-webkit-scrollbar { display: none; width: 0; height:
   .how-card {
     width: 100%;
     height: 100%;
-    transform: none;
-    transform-style: flat;
+    opacity: .78;
+    transform: perspective(1100px) rotateX(12deg) rotateY(-7deg) translateY(28px) scale(.96);
+    transform-style: preserve-3d;
+    transition: transform .75s cubic-bezier(.2, .75, .25, 1), opacity .55s ease, box-shadow .55s ease;
     box-shadow: 2px 2px 0 #d9ddf3, 4px 4px 0 #c7ccea, 6px 6px 0 #b5bce1,
       18px 26px 36px rgba(0, 0, 40, .35);
   }
 
+  .card-tilt.is-in-view .how-card {
+    opacity: 1;
+    transform: perspective(1100px) rotateX(2deg) rotateY(-5deg) translateY(0) scale(1);
+  }
+
   .card-tilt.alt .how-card {
-    transform: none;
+    transform: perspective(1100px) rotateX(12deg) rotateY(7deg) translateY(28px) scale(.96);
     box-shadow: -2px 2px 0 #d9ddf3, -4px 4px 0 #c7ccea, -6px 6px 0 #b5bce1,
       -18px 26px 36px rgba(0, 0, 40, .35);
+  }
+
+  .card-tilt.alt.is-in-view .how-card {
+    transform: perspective(1100px) rotateX(2deg) rotateY(5deg) translateY(0) scale(1);
   }
 
   .flow-ribbon-host { overflow: hidden; }
 
   .flow-ribbon path { opacity: .72; }
+}
+
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  .how-card,
+  .card-tilt.is-in-view .how-card,
+  .card-tilt.alt .how-card,
+  .card-tilt.alt.is-in-view .how-card {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 700px) and (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .public-landing .how-card,
+  .public-landing .how-card-inner {
+    transition-duration: .75s !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) and (min-width: 701px) {
