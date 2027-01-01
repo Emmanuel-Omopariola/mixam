@@ -963,11 +963,11 @@ function renderJob(job) {
       ${job.manualReady && !finished ? `
         <div class="manual-job-actions">
           <ol class="manual-kaggle-steps">
-            <li>Open Kaggle.</li>
+            <li>Open this job's Kaggle notebook.</li>
             <li>Tap <strong>Run All</strong>.</li>
             <li>Return here for your audio.</li>
           </ol>
-          <a class="logs-button open-kaggle-button" href="${escapeHtml(job.kaggleNotebookUrl)}" target="_blank" rel="noopener noreferrer">Open Kaggle ↗</a>
+          <a class="logs-button open-kaggle-button" href="${escapeHtml(job.kaggleNotebookUrl)}" target="_blank" rel="noopener noreferrer">Open Kaggle notebook ↗</a>
           ${job.status === "queued" ? `<button class="logs-button" data-action="started" type="button">I started Run All</button>` : ""}
           ${job.status === "running" ? `<button class="logs-button" data-action="stopped" type="button">Kaggle stopped — keep job</button>` : ""}
           <label class="logs-button upload-wav-button" for="manual-wav-${escapeHtml(job.id)}">Upload this job's WAV</label>
@@ -1608,7 +1608,7 @@ elements.form.addEventListener("submit", async (event) => {
     const job = await response.json();
     await loadJobs();
     startPolling(job);
-    showToast("Ready for Kaggle. Open Kaggle and tap Run All when ready.");
+    showToast("Preparing your private Kaggle job. Wait for the Open Kaggle notebook button on this job before starting Run All.");
   } catch (error) {
     setFormError(error.message);
   } finally {
