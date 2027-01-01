@@ -1339,7 +1339,28 @@ class KaggleDatasetTests(unittest.TestCase):
             self.assertEqual(kernel_ref, f"{username}/mixam-job-{job_id}")
             self.assertEqual(kernel_metadata["id"], kernel_ref)
             self.assertEqual(kernel_metadata["dataset_sources"], [dataset_id])
+            self.assertEqual(kernel_metadata["title"], f"Mixam Job {job_id}")
             self.assertIs(version, 7)
+
+    def test_kaggle_cli_errors_name_the_failed_operation(self) -> None:
+        provider = KaggleJobProvider(token="KGAT_fake-test-token")
+        failed_result = type(
+            "Result",
+            (),
+            {
+                "returncode": 1,
+                "stdout": "",
+                "stderr": "403 Client Error: Forbidden for GetKernel",
+            },
+        )()
+        with patch(
+            "backend.app.kaggle_provider.kaggle_cli.run_cli_capture",
+            return_value=failed_result,
+        ):
+            with self.assertRaisesRegex(KaggleJobError, "Kaggle kernels pull failed"):
+                provider._run_cli(
+                    ["kernels", "pull", "owner/kernel", "-p", "unused"]
+                )
 
 
 class SupabaseJobMappingTests(unittest.TestCase):

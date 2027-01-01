@@ -80,6 +80,7 @@ class KaggleJobProvider:
         return kaggle_cli.verify_access_token(token)
 
     def _run_cli(self, arguments: list[str]) -> str:
+        operation = " ".join(arguments[:2]) or "CLI command"
         timeout_seconds = (
             60 if arguments[:2] == ["kernels", "status"] else 900
         )
@@ -104,9 +105,9 @@ class KaggleJobProvider:
                         time.sleep(0.4 * (attempt + 1))
                         continue
                     raise KaggleNetworkError(
-                        f"Kaggle read-only request failed after {attempts} attempts: {detail}"
+                        f"Kaggle {operation} failed after {attempts} attempts: {detail}"
                     ) from exc
-                raise KaggleJobError(detail) from exc
+                raise KaggleJobError(f"Kaggle {operation} failed: {detail}") from exc
             output = "\n".join(
                 part for part in (result.stdout, result.stderr) if part
             ).strip()
@@ -118,10 +119,10 @@ class KaggleJobProvider:
                     time.sleep(0.4 * (attempt + 1))
                     continue
                 raise KaggleNetworkError(
-                    f"Kaggle read-only request failed after {attempts} attempts: {detail}"
+                    f"Kaggle {operation} failed after {attempts} attempts: {detail}"
                 )
-            raise KaggleJobError(f"Kaggle CLI command failed: {detail}")
-        raise KaggleNetworkError("Kaggle read-only request failed after retries.")
+            raise KaggleJobError(f"Kaggle {operation} failed: {detail}")
+        raise KaggleNetworkError(f"Kaggle {operation} failed after retries.")
 
     def verify_manual_job(self, job: dict[str, Any]) -> str:
         dataset_id = job.get("kaggle_dataset_id")
@@ -313,7 +314,7 @@ class KaggleJobProvider:
         kernel_ref = self._kernel_ref(job)
         metadata = json.loads((KERNEL_DIR / "kernel-metadata.json").read_text("utf-8"))
         metadata["id"] = kernel_ref
-        metadata["title"] = f"Mixam narration {job['id'][:8]}"
+        metadata["title"] = f"Mixam Job {job['id']}"
         metadata["is_private"] = "true"
         metadata["dataset_sources"] = [dataset_id]
         staging_root.mkdir(parents=True, exist_ok=True)

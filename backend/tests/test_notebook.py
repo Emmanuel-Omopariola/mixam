@@ -85,6 +85,25 @@ class NotebookNarrationTests(unittest.TestCase):
         self.assertTrue(all(0 < len(part) <= 400 for part in parts))
         self.assertEqual("".join(parts), script)
 
+    def test_cells_after_incomplete_setup_stop_with_actionable_error(self) -> None:
+        notebook_path = (
+            Path(__file__).resolve().parents[2]
+            / "gpu-worker"
+            / "kaggle"
+            / "gpu-diagnostic.ipynb"
+        )
+        notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+        code_cells = [
+            cell for cell in notebook["cells"] if cell["cell_type"] == "code"
+        ]
+
+        for cell_number, cell in enumerate(code_cells[1:], start=2):
+            with self.subTest(cell=cell_number):
+                with self.assertRaisesRegex(
+                    RuntimeError, "Mixam setup did not complete"
+                ):
+                    exec("".join(cell["source"]), {})
+
     def test_generation_reuses_one_model_and_voice_reference_and_saves_parts(self) -> None:
         generation = self.functions["generate_script_audio"]
         model = SimpleNamespace(calls=[], model=SimpleNamespace())
