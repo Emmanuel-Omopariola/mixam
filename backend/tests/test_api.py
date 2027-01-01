@@ -1302,7 +1302,7 @@ class KaggleDatasetTests(unittest.TestCase):
             "language": "English",
         }
         self.assertEqual(
-            provider._kernel_ref(job), f"{username}/mixam-job-{job_id}"
+            provider._kernel_ref(job), f"{username}/mixam-notebook-{job_id}"
         )
         with tempfile.TemporaryDirectory(prefix="mixam-user-dataset-") as temp_dir:
             root = Path(temp_dir)
@@ -1333,10 +1333,11 @@ class KaggleDatasetTests(unittest.TestCase):
             kernel_metadata = json.loads(
                 (kernel_dir / "kernel-metadata.json").read_text(encoding="utf-8")
             )
-            self.assertEqual(kernel_ref, f"{username}/mixam-job-{job_id}")
+            self.assertEqual(kernel_ref, f"{username}/mixam-notebook-{job_id}")
+            self.assertNotEqual(kernel_ref, dataset_id)
             self.assertEqual(kernel_metadata["id"], kernel_ref)
             self.assertEqual(kernel_metadata["dataset_sources"], [dataset_id])
-            self.assertEqual(kernel_metadata["title"], f"Mixam Job {job_id}")
+            self.assertEqual(kernel_metadata["title"], f"Mixam Notebook {job_id}")
             self.assertIs(version, 7)
 
     def test_kaggle_cli_errors_name_the_failed_operation(self) -> None:
@@ -1365,7 +1366,7 @@ class KaggleDatasetTests(unittest.TestCase):
             "id": uuid.uuid4().hex,
             "script": "A test narration.",
             "kaggle_dataset_id": "owner/mixam-job-test",
-            "kaggle_kernel_ref": "owner/mixam-job-test",
+            "kaggle_kernel_ref": "owner/mixam-notebook-test",
             "kaggle_username": "owner",
         }
         calls = []
@@ -1393,7 +1394,7 @@ class KaggleDatasetTests(unittest.TestCase):
         with patch.object(provider, "_run_cli", side_effect=run_cli):
             kernel_ref = provider.verify_manual_job(job)
 
-        self.assertEqual(kernel_ref, "owner/mixam-job-test")
+        self.assertEqual(kernel_ref, "owner/mixam-notebook-test")
         self.assertFalse(any(call[:2] == ["kernels", "pull"] for call in calls))
 
 
@@ -1560,7 +1561,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 patch.object(
                     self.provider,
                     "_kernel_ref",
-                    return_value=f"owner/mixam-job-{self.job_id}",
+                    return_value=f"owner/mixam-notebook-{self.job_id}",
                 ),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):
@@ -1582,7 +1583,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         self.assertEqual((dataset_id, kernel_ref, version), (
             "owner/mixam-job-" + self.job_id,
-            "owner/mixam-job-" + self.job_id,
+            "owner/mixam-notebook-" + self.job_id,
             14,
         ))
 
@@ -1605,7 +1606,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 patch.object(
                     self.provider,
                     "_kernel_ref",
-                    return_value=f"owner/mixam-job-{self.job_id}",
+                    return_value=f"owner/mixam-notebook-{self.job_id}",
                 ),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):
@@ -1616,7 +1617,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 )
 
         self.assertEqual(dataset_id, "owner/mixam-job-" + self.job_id)
-        self.assertEqual(kernel_ref, "owner/mixam-job-" + self.job_id)
+        self.assertEqual(kernel_ref, "owner/mixam-notebook-" + self.job_id)
         self.assertIsNone(version)
         self.assertFalse(any(call[:2] == ["kernels", "pull"] for call in calls))
         self.assertFalse(any(call[:2] == ["kernels", "run"] for call in calls))
@@ -1642,7 +1643,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 patch.object(
                     self.provider,
                     "_kernel_ref",
-                    return_value=f"owner/mixam-job-{self.job_id}",
+                    return_value=f"owner/mixam-notebook-{self.job_id}",
                 ),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):

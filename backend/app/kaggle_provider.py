@@ -206,7 +206,7 @@ class KaggleJobProvider:
             raise KaggleJobError(
                 "The job has no verified Kaggle username or valid ID."
             )
-        return f"{username}/mixam-job-{job_id}"
+        return f"{username}/mixam-notebook-{job_id}"
 
     @staticmethod
     def _status_state(status: str) -> str | None:
@@ -302,7 +302,7 @@ class KaggleJobProvider:
         kernel_ref = self._kernel_ref(job)
         metadata = json.loads((KERNEL_DIR / "kernel-metadata.json").read_text("utf-8"))
         metadata["id"] = kernel_ref
-        metadata["title"] = f"Mixam Job {job['id']}"
+        metadata["title"] = f"Mixam Notebook {job['id']}"
         metadata["is_private"] = "true"
         metadata["dataset_sources"] = [dataset_id]
         staging_root.mkdir(parents=True, exist_ok=True)
