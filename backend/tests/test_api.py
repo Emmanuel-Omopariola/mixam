@@ -1527,6 +1527,65 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         return kernel_dir
 
+    def test_manual_input_repair_reuses_dataset_and_does_not_run_notebook(self) -> None:
+        job = {
+            "id": self.job_id,
+            "script": self.job["script"],
+            "reference_text": self.job["reference_text"],
+            "language": "English",
+            "kaggle_username": "owner",
+            "kaggle_dataset_id": f"owner/mixam-job-{self.job_id}",
+            "kaggle_kernel_ref": f"owner/mixam-notebook-{self.job_id}",
+        }
+        with tempfile.TemporaryDirectory(prefix="mixam-manual-repair-test-") as temp_dir:
+            root = Path(temp_dir)
+            kernel_dir = self._mock_kernel_directory(root)
+            calls = []
+            pushed_metadata = {}
+
+            def run_cli(arguments):
+                nonlocal pushed_metadata
+                calls.append(arguments)
+                if arguments[:2] == ["datasets", "files"]:
+                    return json.dumps(
+                        [{"name": "mixam-job.json"}, {"name": "reference.wav"}]
+                    )
+                if arguments[:2] == ["datasets", "download"]:
+                    manifest_path = Path(arguments[arguments.index("--path") + 1])
+                    (manifest_path / "mixam-job.json").write_text(
+                        json.dumps(
+                            {
+                                "job_id": job["id"],
+                                "script": job["script"],
+                                "signed_upload_url": "https://example.test/upload",
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                if arguments[:2] == ["kernels", "push"]:
+                    push_root = Path(arguments[arguments.index("-p") + 1])
+                    pushed_metadata = json.loads(
+                        (push_root / "kernel-metadata.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    return "Kernel version 15 successfully saved without running."
+                return ""
+
+            with (
+                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
+                patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            ):
+                kernel_ref, version = self.provider.repair_manual_job(job)
+
+        self.assertEqual(kernel_ref, job["kaggle_kernel_ref"])
+        self.assertEqual(version, 15)
+        self.assertEqual(
+            pushed_metadata["dataset_sources"], [job["kaggle_dataset_id"]]
+        )
+        self.assertFalse(any(call[:2] == ["datasets", "create"] for call in calls))
+        self.assertFalse(any(call[:2] == ["kernels", "run"] for call in calls))
+
     def test_manual_preparation_pushes_notebook_without_starting_a_run(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mixam-manual-test-") as temp_dir:
             root = Path(temp_dir)
@@ -1847,6 +1906,97 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         self.assertIn("existing dataset is kept", updates["error_message"])
         fake_supabase.release_kaggle_lease.assert_not_called()
+
+
+class ManualInputRepairTests(unittest.TestCase):
+    @staticmethod
+    def _job() -> dict:
+        return {
+            "id": "repair-job",
+            "workspace_id": "workspace-id",
+            "owner_id": "workspace-id",
+            "project_id": "project-id",
+            "status": "queued",
+            "phase": "Ready for Kaggle.",
+            "script": "Narration.",
+            "reference_text": "Reference.",
+            "error": None,
+            "warning": None,
+            "metrics": None,
+            "created_at": main._now(),
+            "updated_at": main._now(),
+            "kaggle_username": "owner",
+            "kaggle_kernel_ref": "owner/mixam-notebook-repair-job",
+            "kaggle_version": 14,
+            "kaggle_dataset_id": "owner/mixam-job-repair-job",
+            "kaggle_submission_state": "manual_ready",
+        }
+
+    def test_repairs_existing_job_after_exact_run_is_terminal(self) -> None:
+        job = self._job()
+        supabase = MagicMock()
+        supabase.enabled = True
+        supabase.get_job.return_value = job
+        supabase.get_kaggle_lease.return_value = {"job_id": job["id"]}
+        provider = MagicMock()
+        provider.get_run_state.return_value = ("failed", "KernelWorkerStatus.ERROR")
+        provider.repair_manual_job.return_value = (
+            "owner/mixam-notebook-repair-job",
+            15,
+        )
+
+        with (
+            patch.object(main, "SUPABASE", supabase),
+            patch.object(main, "_provider_for_workspace", return_value=provider),
+            patch.object(main, "_write_job_update") as write_update,
+        ):
+            result = asyncio.run(
+                main.repair_manual_job_input(job["id"], "workspace-id")
+            )
+
+        provider.get_run_state.assert_called_once_with(
+            "owner/mixam-notebook-repair-job", 14
+        )
+        provider.repair_manual_job.assert_called_once_with(job)
+        write_update.assert_called_once()
+        update_fields = write_update.call_args.kwargs
+        self.assertEqual(
+            update_fields["kaggle_kernel_ref"],
+            "owner/mixam-notebook-repair-job",
+        )
+        self.assertEqual(update_fields["kaggle_version"], 15)
+        self.assertEqual(
+            job["kaggle_dataset_id"], "owner/mixam-job-repair-job"
+        )
+        self.assertTrue(result["manualReady"])
+        self.assertTrue(result["manualInputRepairAvailable"])
+        self.assertEqual(
+            result["kaggleNotebookUrl"],
+            "https://www.kaggle.com/code/owner/mixam-notebook-repair-job",
+        )
+
+    def test_does_not_repair_while_exact_kaggle_run_is_active(self) -> None:
+        job = self._job()
+        supabase = MagicMock()
+        supabase.enabled = True
+        supabase.get_job.return_value = job
+        supabase.get_kaggle_lease.return_value = {"job_id": job["id"]}
+        provider = MagicMock()
+        provider.get_run_state.return_value = ("running", "KernelWorkerStatus.RUNNING")
+
+        with (
+            patch.object(main, "SUPABASE", supabase),
+            patch.object(main, "_provider_for_workspace", return_value=provider),
+            patch.object(main, "_write_job_update") as write_update,
+        ):
+            with self.assertRaises(main.HTTPException) as raised:
+                asyncio.run(
+                    main.repair_manual_job_input(job["id"], "workspace-id")
+                )
+
+        self.assertEqual(raised.exception.status_code, 409)
+        provider.repair_manual_job.assert_not_called()
+        write_update.assert_not_called()
 
 
 class SafeStaleJobFailureTests(unittest.TestCase):

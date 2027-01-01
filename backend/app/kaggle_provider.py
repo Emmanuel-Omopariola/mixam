@@ -194,6 +194,20 @@ class KaggleJobProvider:
             )
         return kernel_ref
 
+    def repair_manual_job(
+        self, job: dict[str, Any]
+    ) -> tuple[str, int | None]:
+        dataset_id = job.get("kaggle_dataset_id")
+        if not isinstance(dataset_id, str) or not dataset_id:
+            raise KaggleJobError("The manual job has no saved Kaggle dataset.")
+        self.verify_manual_job(job)
+        with tempfile.TemporaryDirectory(prefix="mixam-kaggle-repair-") as temp_dir:
+            return self._push_job_kernel(
+                dataset_id,
+                job,
+                Path(temp_dir) / "kernel",
+            )
+
     def _kernel_ref(self, job: dict[str, Any]) -> str:
         username = job.get("kaggle_username") or self.username
         job_id = job.get("id")

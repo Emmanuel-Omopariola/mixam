@@ -1206,6 +1206,13 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
             and job.get("kaggle_submission_state") == "manual_preparing"
             and isinstance(job.get("kaggle_dataset_id"), str)
         ),
+        "manualInputRepairAvailable": (
+            job.get("status") == "queued"
+            and job.get("kaggle_submission_state") == "manual_ready"
+            and isinstance(job.get("kaggle_dataset_id"), str)
+            and isinstance(job.get("kaggle_kernel_ref"), str)
+            and isinstance(job.get("kaggle_version"), int)
+        ),
         "kaggleNotebookUrl": (
             f"https://www.kaggle.com/code/{job['kaggle_kernel_ref']}"
             if job.get("kaggle_submission_state") == "manual_ready"
@@ -2107,6 +2114,113 @@ async def retry_manual_job_check(
             "kaggle_kernel_ref": kernel_ref,
             "kaggle_submission_state": "manual_ready",
             "phase": "Ready for Kaggle. Open Kaggle and click Run All when you are ready.",
+            "error": None,
+            "updated_at": _now(),
+        }
+    )
+    return _public_job(job)
+
+
+@app.post("/api/jobs/{job_id}/repair-input")
+async def repair_manual_job_input(
+    job_id: str, owner_id: str = Depends(_current_owner)
+) -> dict[str, Any]:
+    if not SUPABASE.enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Kaggle input repair requires the configured Supabase backend.",
+        )
+    job = SUPABASE.get_job(job_id, owner_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    if not _public_job(job)["manualInputRepairAvailable"]:
+        raise HTTPException(
+            status_code=409,
+            detail="This job is not ready for Kaggle input repair.",
+        )
+
+    try:
+        lease = SUPABASE.get_kaggle_lease(owner_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify the Kaggle worker reservation.",
+        ) from exc
+    if lease.get("job_id") != job_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This job no longer holds the Kaggle worker reservation.",
+        )
+
+    try:
+        provider = _provider_for_workspace(owner_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Could not verify the connected Kaggle account."
+        ) from exc
+    if provider is None:
+        raise HTTPException(
+            status_code=503, detail="Connect a Kaggle account to repair this job."
+        )
+
+    kernel_ref = job["kaggle_kernel_ref"]
+    version = job["kaggle_version"]
+    with KAGGLE_WORKER_LOCK:
+        try:
+            remote_state, _ = provider.get_run_state(kernel_ref, version)
+        except KaggleNetworkError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Kaggle status is temporarily unavailable; the job was not changed.",
+            ) from exc
+        except KaggleJobError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Kaggle could not verify the previous notebook run.",
+            ) from exc
+        if remote_state not in {"complete", "failed"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Kaggle has not confirmed the previous run stopped. The job and dataset were not changed.",
+            )
+
+        try:
+            repaired_kernel_ref, repaired_version = provider.repair_manual_job(job)
+        except KaggleNetworkError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Kaggle input repair was interrupted by a connection problem. Retry repair.",
+            ) from exc
+        except KaggleJobError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Kaggle could not reattach this job's private input: {exc}",
+            ) from exc
+
+        phase = "Kaggle input repaired. Reopen the notebook and click Run All."
+        try:
+            _write_job_update(
+                job_id,
+                owner_id,
+                kaggle_kernel_ref=repaired_kernel_ref,
+                kaggle_version=repaired_version,
+                kaggle_submission_state="manual_ready",
+                phase=phase,
+                error=None,
+            )
+        except Exception as exc:
+            logger.exception("Could not save Kaggle input repair for job %s.", job_id)
+            raise HTTPException(
+                status_code=503,
+                detail="Kaggle input was repaired, but Mixam could not save the notebook version.",
+            ) from exc
+
+    job.update(
+        {
+            "kaggle_kernel_ref": repaired_kernel_ref,
+            "kaggle_version": repaired_version,
+            "kaggle_submission_state": "manual_ready",
+            "phase": phase,
             "error": None,
             "updated_at": _now(),
         }

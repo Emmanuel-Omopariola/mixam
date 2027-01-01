@@ -970,6 +970,7 @@ function renderJob(job) {
           <a class="logs-button open-kaggle-button" href="${escapeHtml(job.kaggleNotebookUrl)}" target="_blank" rel="noopener noreferrer">Open Kaggle notebook ↗</a>
           ${job.status === "queued" ? `<button class="logs-button" data-action="started" type="button">I started Run All</button>` : ""}
           ${job.status === "running" ? `<button class="logs-button" data-action="stopped" type="button">Kaggle stopped — keep job</button>` : ""}
+          ${job.manualInputRepairAvailable ? `<button class="logs-button" data-action="repair-input" type="button">Repair Kaggle input</button>` : ""}
           <label class="logs-button upload-wav-button" for="manual-wav-${escapeHtml(job.id)}">Upload this job's WAV</label>
           <input id="manual-wav-${escapeHtml(job.id)}" class="visually-hidden manual-wav-input" data-job-id="${escapeHtml(job.id)}" type="file" accept=".wav,audio/wav,audio/x-wav">
         </div>
@@ -1649,6 +1650,21 @@ elements.jobs.addEventListener("click", async (event) => {
       await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/retry-check`, { method: "POST" });
       await loadJobs();
       showToast("Kaggle check passed. The job is Ready for Kaggle.");
+    } catch (error) {
+      showToast(error.message, true);
+      button.disabled = false;
+    }
+    return;
+  }
+  if (action === "repair-input") {
+    if (!window.confirm("Mixam will verify that the previous Kaggle run has stopped, then re-publish this job's notebook with its existing private dataset. It will not start the GPU run.")) {
+      return;
+    }
+    button.disabled = true;
+    try {
+      await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/repair-input`, { method: "POST" });
+      await loadJobs();
+      showToast("Input repaired. Reopen this job's Kaggle notebook, then click Run All.");
     } catch (error) {
       showToast(error.message, true);
       button.disabled = false;

@@ -123,6 +123,11 @@ frontend variables or source control.
    notebook's signed upload is unavailable, use the job's WAV upload control.
    The signed upload path is available in Supabase mode.
 
+If Kaggle reports that the job input is missing after a run has stopped, use
+**Repair Kaggle input** on that queued job. Mixam verifies the previous
+notebook version is terminal, then republishes the same job notebook with its
+existing private dataset; it does not create another job or start the GPU.
+
 The notebook installs pinned `qwen-tts` dependencies at run time, loads the
 pinned Qwen3-TTS 0.6B Base model, and targets one Tesla T4 at `cuda:0`. Mixam
 keeps a single shared Kaggle job lease so concurrent jobs cannot overwrite the
