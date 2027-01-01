@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import re
@@ -193,17 +192,6 @@ class KaggleJobProvider:
             raise KaggleJobError(
                 "The saved Kaggle notebook does not belong to this account."
             )
-        with tempfile.TemporaryDirectory(prefix="mixam-kaggle-code-check-") as temp_dir:
-            staging_root = Path(temp_dir) / "staged-kernel"
-            staging_root.mkdir()
-            metadata_path = KERNEL_DIR / "kernel-metadata.json"
-            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            code_file = metadata.get("code_file")
-            if not isinstance(code_file, str) or not code_file:
-                raise KaggleJobError("The staged Kaggle notebook has no code filename.")
-            shutil.copyfile(metadata_path, staging_root / "kernel-metadata.json")
-            shutil.copyfile(KERNEL_DIR / code_file, staging_root / code_file)
-            self._verify_pulled_manual_kernel(kernel_ref, staging_root, dataset_id)
         return kernel_ref
 
     def _kernel_ref(self, job: dict[str, Any]) -> str:
@@ -328,107 +316,16 @@ class KaggleJobProvider:
         output = self._run_cli(
             ["kernels", "push", "--no-run", "-p", str(staging_root)]
         )
-        match = re.search(r"\bKernel version (\d+) successfully pushed\b", output)
-        if not match:
-            self._verify_pulled_manual_kernel(kernel_ref, staging_root, dataset_id)
-            return kernel_ref, None
-        self._verify_pulled_manual_kernel(kernel_ref, staging_root, dataset_id)
-        return kernel_ref, int(match.group(1))
-
-    def _verify_pulled_manual_kernel(
-        self, kernel_ref: str, pushed_root: Path, dataset_id: str
-    ) -> None:
-        pulled_root = pushed_root.parent / "pulled-kernel"
-        self._run_cli(
-            ["kernels", "pull", kernel_ref, "-p", str(pulled_root), "--metadata"]
+        if "The following are not valid dataset sources" in output:
+            raise KaggleJobError(
+                "Kaggle saved the notebook without attaching this job's private dataset. "
+                "Check that the connected Kaggle account owns the dataset."
+            )
+        match = re.search(
+            r"\bKernel version (\d+) successfully (?:pushed|saved without running)\b",
+            output,
         )
-        try:
-            expected_metadata = json.loads(
-                (pushed_root / "kernel-metadata.json").read_text(encoding="utf-8")
-            )
-            pulled_metadata = json.loads(
-                (pulled_root / "kernel-metadata.json").read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError) as exc:
-            raise KaggleJobError(
-                "Could not verify the pulled Kaggle notebook metadata."
-            ) from exc
-        if not isinstance(expected_metadata, dict) or not isinstance(
-            pulled_metadata, dict
-        ):
-            raise KaggleJobError("Pulled Kaggle notebook metadata is invalid.")
-
-        dataset_sources = pulled_metadata.get("dataset_sources")
-        if not isinstance(dataset_sources, list) or dataset_id not in dataset_sources:
-            raise KaggleJobError(
-                "Pulled Kaggle notebook does not reference this job's private dataset."
-            )
-
-        code_file = expected_metadata.get("code_file")
-        if not isinstance(code_file, str) or not code_file:
-            raise KaggleJobError("The staged Kaggle notebook has no code filename.")
-        relative_code_path = Path(code_file)
-        if (
-            relative_code_path.is_absolute()
-            or ".." in relative_code_path.parts
-            or "\\" in code_file
-        ):
-            raise KaggleJobError("The Kaggle notebook code filename is invalid.")
-        expected_code = pushed_root / relative_code_path
-        try:
-            pulled_notebooks = list(pulled_root.rglob("*.ipynb"))
-            if len(pulled_notebooks) != 1:
-                raise KaggleJobError(
-                    "Kaggle pull did not contain exactly one notebook."
-                )
-            expected_signature = self._notebook_code_signature(expected_code)
-            pulled_signature = self._notebook_code_signature(pulled_notebooks[0])
-        except OSError as exc:
-            raise KaggleJobError(
-                "Could not verify the pulled Kaggle notebook code."
-            ) from exc
-        if expected_signature != pulled_signature:
-            raise KaggleJobError(
-                "Pulled Kaggle notebook code does not match the current long-script worker."
-            )
-
-    @staticmethod
-    def _notebook_code_signature(notebook_path: Path) -> str:
-        try:
-            notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise KaggleJobError(
-                "Could not read the pulled Kaggle notebook."
-            ) from exc
-        cells = notebook.get("cells") if isinstance(notebook, dict) else None
-        if not isinstance(cells, list):
-            raise KaggleJobError("Pulled Kaggle file is not a valid notebook.")
-
-        code_nodes = []
-        for cell in cells:
-            if not isinstance(cell, dict) or cell.get("cell_type") != "code":
-                continue
-            source = cell.get("source", "")
-            if isinstance(source, list) and all(
-                isinstance(line, str) for line in source
-            ):
-                source = "".join(source)
-            if not isinstance(source, str):
-                raise KaggleJobError(
-                    "A Kaggle notebook code cell has invalid source text."
-                )
-            if not source.strip():
-                continue
-            try:
-                code_nodes.extend(ast.parse(source).body)
-            except SyntaxError as exc:
-                raise KaggleJobError(
-                    "Could not parse a Kaggle notebook code cell for verification."
-                ) from exc
-        return ast.dump(
-            ast.Module(body=code_nodes, type_ignores=[]),
-            include_attributes=False,
-        )
+        return kernel_ref, int(match.group(1)) if match else None
 
     def cleanup_dataset(self, dataset_id: str) -> str | None:
         return self._delete_dataset(dataset_id)

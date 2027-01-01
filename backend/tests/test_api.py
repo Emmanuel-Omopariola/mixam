@@ -1323,16 +1323,13 @@ class KaggleDatasetTests(unittest.TestCase):
             with patch.object(
                 provider,
                 "_run_cli",
-                return_value="Kernel version 7 successfully pushed",
-            ) as run_cli, patch.object(
-                provider, "_verify_pulled_manual_kernel"
-            ) as verify_kernel:
+                return_value="Kernel version 7 successfully saved without running.",
+            ) as run_cli:
                 kernel_ref, version = provider._push_job_kernel(
                     dataset_id, job, kernel_dir
                 )
             pushed_args = run_cli.call_args.args[0]
             self.assertIn("--no-run", pushed_args)
-            verify_kernel.assert_called_once_with(kernel_ref, kernel_dir, dataset_id)
             kernel_metadata = json.loads(
                 (kernel_dir / "kernel-metadata.json").read_text(encoding="utf-8")
             )
@@ -1361,6 +1358,43 @@ class KaggleDatasetTests(unittest.TestCase):
                 provider._run_cli(
                     ["kernels", "pull", "owner/kernel", "-p", "unused"]
                 )
+
+    def test_manual_job_retry_checks_dataset_without_pulling_private_kernel(self) -> None:
+        provider = KaggleJobProvider(username="owner")
+        job = {
+            "id": uuid.uuid4().hex,
+            "script": "A test narration.",
+            "kaggle_dataset_id": "owner/mixam-job-test",
+            "kaggle_kernel_ref": "owner/mixam-job-test",
+            "kaggle_username": "owner",
+        }
+        calls = []
+
+        def run_cli(arguments):
+            calls.append(arguments)
+            if arguments[:2] == ["datasets", "files"]:
+                return json.dumps(
+                    [{"name": "mixam-job.json"}, {"name": "reference.wav"}]
+                )
+            if arguments[:2] == ["datasets", "download"]:
+                manifest_path = Path(arguments[arguments.index("--path") + 1])
+                (manifest_path / "mixam-job.json").write_text(
+                    json.dumps(
+                        {
+                            "job_id": job["id"],
+                            "script": job["script"],
+                            "signed_upload_url": "https://example.test/signed-upload",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            return ""
+
+        with patch.object(provider, "_run_cli", side_effect=run_cli):
+            kernel_ref = provider.verify_manual_job(job)
+
+        self.assertEqual(kernel_ref, "owner/mixam-job-test")
+        self.assertFalse(any(call[:2] == ["kernels", "pull"] for call in calls))
 
 
 class SupabaseJobMappingTests(unittest.TestCase):
@@ -1494,39 +1528,6 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         return kernel_dir
 
-    @staticmethod
-    def _write_pulled_notebook(
-        pull_root: Path,
-        metadata: dict,
-        code: bytes,
-        *,
-        dataset_sources: list[str] | None = None,
-        change_code: bool = False,
-    ) -> None:
-        pulled_metadata = dict(metadata)
-        pulled_metadata["code_file"] = "mixam-gpu-diagnostic.ipynb"
-        if dataset_sources is not None:
-            pulled_metadata["dataset_sources"] = dataset_sources
-        pull_root.mkdir(parents=True)
-        (pull_root / "kernel-metadata.json").write_text(
-            json.dumps(pulled_metadata, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        notebook = json.loads(code)
-        for cell in notebook["cells"]:
-            if cell.get("cell_type") != "code":
-                continue
-            source = cell.get("source", [])
-            cell["source"] = "".join(source) if isinstance(source, list) else source
-            cell["execution_count"] = 7
-            cell["outputs"] = [{"output_type": "stream", "text": ["old output"]}]
-            if change_code:
-                cell["source"] += "\nprint('not current')\n"
-        (pull_root / "mixam-gpu-diagnostic.ipynb").write_text(
-            json.dumps(notebook, separators=(",", ":")),
-            encoding="utf-8",
-        )
-
     def test_manual_preparation_pushes_notebook_without_starting_a_run(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mixam-manual-test-") as temp_dir:
             root = Path(temp_dir)
@@ -1536,8 +1537,8 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             reference_path.write_bytes(b"mock reference")
             calls = []
             manifests = []
-            pushed_metadata = None
-            pushed_code = None
+            pushed_metadata = {}
+            pushed_code = b""
 
             def run_cli(arguments):
                 nonlocal pushed_metadata, pushed_code
@@ -1551,17 +1552,16 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                         (push_root / "kernel-metadata.json").read_text(encoding="utf-8")
                     )
                     pushed_code = (push_root / "worker.ipynb").read_bytes()
-                    return "Kernel version 14 successfully pushed."
-                if arguments[:2] == ["kernels", "pull"]:
-                    pull_root = Path(arguments[arguments.index("-p") + 1])
-                    self._write_pulled_notebook(
-                        pull_root, pushed_metadata, pushed_code
-                    )
+                    return "Kernel version 14 successfully saved without running."
                 return ""
 
             with (
                 patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
-                patch.object(self.provider, "_kernel_ref", return_value="owner/kernel"),
+                patch.object(
+                    self.provider,
+                    "_kernel_ref",
+                    return_value=f"owner/mixam-job-{self.job_id}",
+                ),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):
                 dataset_id, kernel_ref, version = self.provider.prepare_manual(
@@ -1572,8 +1572,7 @@ class KaggleVersionTrackingTests(unittest.TestCase):
 
         push = next(call for call in calls if call[:2] == ["kernels", "push"])
         self.assertIn("--no-run", push)
-        pull = next(call for call in calls if call[:2] == ["kernels", "pull"])
-        self.assertIn("--metadata", pull)
+        self.assertFalse(any(call[:2] == ["kernels", "pull"] for call in calls))
         self.assertFalse(any(call[:2] == ["kernels", "run"] for call in calls))
         self.assertIn("owner/mixam-job-" + self.job_id, pushed_metadata["dataset_sources"])
         self.assertEqual(pushed_code, expected_code)
@@ -1583,42 +1582,31 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         self.assertEqual((dataset_id, kernel_ref, version), (
             "owner/mixam-job-" + self.job_id,
-            "owner/kernel",
+            "owner/mixam-job-" + self.job_id,
             14,
         ))
 
-    def test_manual_preparation_accepts_missing_version_after_verified_pull(self) -> None:
+    def test_manual_preparation_accepts_successful_push_without_version(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mixam-manual-no-version-") as temp_dir:
             root = Path(temp_dir)
             kernel_dir = self._mock_kernel_directory(root)
             reference_path = root / "reference.wav"
             reference_path.write_bytes(b"mock reference")
-            pushed_metadata = None
-            pushed_code = None
             calls = []
 
             def run_cli(arguments):
-                nonlocal pushed_metadata, pushed_code
                 calls.append(arguments)
-                if arguments[:2] == ["datasets", "create"]:
-                    return ""
                 if arguments[:2] == ["kernels", "push"]:
-                    push_root = Path(arguments[arguments.index("-p") + 1])
-                    pushed_metadata = json.loads(
-                        (push_root / "kernel-metadata.json").read_text(encoding="utf-8")
-                    )
-                    pushed_code = (push_root / "worker.ipynb").read_bytes()
                     return "Kernel pushed successfully."
-                if arguments[:2] == ["kernels", "pull"]:
-                    pull_root = Path(arguments[arguments.index("-p") + 1])
-                    self._write_pulled_notebook(
-                        pull_root, pushed_metadata, pushed_code
-                    )
                 return ""
 
             with (
                 patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
-                patch.object(self.provider, "_kernel_ref", return_value="owner/kernel"),
+                patch.object(
+                    self.provider,
+                    "_kernel_ref",
+                    return_value=f"owner/mixam-job-{self.job_id}",
+                ),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):
                 dataset_id, kernel_ref, version = self.provider.prepare_manual(
@@ -1628,56 +1616,44 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 )
 
         self.assertEqual(dataset_id, "owner/mixam-job-" + self.job_id)
-        self.assertEqual(kernel_ref, "owner/kernel")
+        self.assertEqual(kernel_ref, "owner/mixam-job-" + self.job_id)
         self.assertIsNone(version)
-        self.assertTrue(any(call[:2] == ["kernels", "pull"] for call in calls))
+        self.assertFalse(any(call[:2] == ["kernels", "pull"] for call in calls))
         self.assertFalse(any(call[:2] == ["kernels", "run"] for call in calls))
 
-    def test_manual_preparation_rejects_mismatched_pulled_notebook(self) -> None:
-        for mismatch in ("dataset", "code"):
-            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory(
-                prefix="mixam-manual-mismatch-"
-            ) as temp_dir:
-                root = Path(temp_dir)
-                kernel_dir = self._mock_kernel_directory(root)
-                reference_path = root / "reference.wav"
-                reference_path.write_bytes(b"mock reference")
-                pushed_metadata = None
-                pushed_code = None
+    def test_manual_preparation_rejects_kaggle_dropping_job_dataset(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mixam-manual-invalid-source-") as temp_dir:
+            root = Path(temp_dir)
+            kernel_dir = self._mock_kernel_directory(root)
+            reference_path = root / "reference.wav"
+            reference_path.write_bytes(b"mock reference")
 
-                def run_cli(arguments):
-                    nonlocal pushed_metadata, pushed_code
-                    if arguments[:2] == ["kernels", "push"]:
-                        push_root = Path(arguments[arguments.index("-p") + 1])
-                        pushed_metadata = json.loads(
-                            (push_root / "kernel-metadata.json").read_text(encoding="utf-8")
-                        )
-                        pushed_code = (push_root / "worker.ipynb").read_bytes()
-                        return "Kernel pushed successfully."
-                    if arguments[:2] == ["kernels", "pull"]:
-                        pull_root = Path(arguments[arguments.index("-p") + 1])
-                        self._write_pulled_notebook(
-                            pull_root,
-                            pushed_metadata,
-                            pushed_code,
-                            dataset_sources=(
-                                ["owner/another-job"] if mismatch == "dataset" else None
-                            ),
-                            change_code=mismatch == "code",
-                        )
-                    return ""
+            def run_cli(arguments):
+                if arguments[:2] == ["kernels", "push"]:
+                    return (
+                        "The following are not valid dataset sources and could not "
+                        "be added to the kernel: ['owner/mixam-job-test']\n"
+                        "Kernel version 14 successfully saved without running."
+                    )
+                return ""
 
-                with (
-                    patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
-                    patch.object(self.provider, "_kernel_ref", return_value="owner/kernel"),
-                    patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            with (
+                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
+                patch.object(
+                    self.provider,
+                    "_kernel_ref",
+                    return_value=f"owner/mixam-job-{self.job_id}",
+                ),
+                patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            ):
+                with self.assertRaisesRegex(
+                    KaggleJobError, "without attaching this job's private dataset"
                 ):
-                    with self.assertRaises(KaggleJobError):
-                        self.provider.prepare_manual(
-                            self.job,
-                            reference_path,
-                            None,
-                        )
+                    self.provider.prepare_manual(
+                        self.job,
+                        reference_path,
+                        None,
+                    )
 
     def test_manual_setup_failure_marks_job_failed_and_releases_lease(self) -> None:
         job = {
