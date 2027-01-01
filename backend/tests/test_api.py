@@ -1656,6 +1656,39 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                         None,
                     )
 
+    def test_manual_preparation_rejects_alternate_dataset_source_warning(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mixam-manual-rejected-source-") as temp_dir:
+            root = Path(temp_dir)
+            kernel_dir = self._mock_kernel_directory(root)
+            reference_path = root / "reference.wav"
+            reference_path.write_bytes(b"mock reference")
+
+            def run_cli(arguments):
+                if arguments[:2] == ["kernels", "push"]:
+                    return (
+                        "WARNING: Dataset source was rejected; unable to attach "
+                        "owner/mixam-job-test."
+                    )
+                return ""
+
+            with (
+                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
+                patch.object(
+                    self.provider,
+                    "_kernel_ref",
+                    return_value=f"owner/mixam-notebook-{self.job_id}",
+                ),
+                patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            ):
+                with self.assertRaisesRegex(
+                    KaggleJobError, "without attaching this job's private dataset"
+                ):
+                    self.provider.prepare_manual(
+                        self.job,
+                        reference_path,
+                        None,
+                    )
+
     def test_manual_setup_failure_marks_job_failed_and_releases_lease(self) -> None:
         job = {
             "id": "manual-job-id",

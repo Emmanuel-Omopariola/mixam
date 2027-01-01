@@ -316,7 +316,18 @@ class KaggleJobProvider:
         output = self._run_cli(
             ["kernels", "push", "--no-run", "-p", str(staging_root)]
         )
-        if "The following are not valid dataset sources" in output:
+        normalized_output = re.sub(r"\s+", " ", output).casefold()
+        if "dataset source" in normalized_output and any(
+            marker in normalized_output
+            for marker in (
+                "not valid",
+                "invalid",
+                "could not",
+                "unable to",
+                "failed to",
+                "rejected",
+            )
+        ):
             raise KaggleJobError(
                 "Kaggle saved the notebook without attaching this job's private dataset. "
                 "Check that the connected Kaggle account owns the dataset."
