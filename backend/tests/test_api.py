@@ -207,10 +207,8 @@ class ApiWorkflowTests(unittest.TestCase):
                 prepared["kaggleNotebookUrl"],
                 "https://www.kaggle.com/code/owner/kernel",
             )
-            self.assertEqual(
-                self.client.post(f"/api/jobs/{job_id}/started").json()["status"],
-                "running",
-            )
+            started = self.client.post(f"/api/jobs/{job_id}/started").json()
+            self.assertEqual(started["status"], "running")
             self.assertEqual(
                 self.client.get(f"/api/jobs/{job_id}").json()["status"],
                 "running",
@@ -1891,6 +1889,77 @@ class SafeStaleJobFailureTests(unittest.TestCase):
             patch.object(main, "SUPABASE", FakeSupabase()),
             patch.object(main, "_provider_for_workspace", return_value=main.PROVIDER),
             patch.object(main.PROVIDER, "get_run_state", return_value=("queued", "queued")),
+        ):
+            with self.assertRaises(main.HTTPException) as raised:
+                asyncio.run(main.fail_stale_job("stale-job", "workspace-id"))
+
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_queued_manual_job_can_be_checked_without_start_timestamp(self) -> None:
+        class FakeSupabase:
+            enabled = True
+            job = SafeStaleJobFailureTests._job()
+            job.update(
+                {
+                    "status": "queued",
+                    "kaggle_submission_state": "manual_ready",
+                }
+            )
+            job.pop("kaggle_submitted_at")
+
+            def get_job(self, job_id, workspace_id):
+                return self.job
+
+            def fail_kaggle_job(self, job_id, workspace_id, error):
+                self.job.update(
+                    {
+                        "status": "failed",
+                        "phase": "Generation failed.",
+                        "error": error,
+                    }
+                )
+                return True
+
+        supabase = FakeSupabase()
+        self.assertTrue(main._public_job(supabase.job)["canMarkFailed"])
+        with (
+            patch.object(main, "SUPABASE", supabase),
+            patch.object(main, "_provider_for_workspace", return_value=main.PROVIDER),
+            patch.object(
+                main.PROVIDER, "get_run_state", return_value=("failed", "failed")
+            ),
+        ):
+            response = asyncio.run(
+                main.fail_stale_job("stale-job", "workspace-id")
+            )
+
+        self.assertEqual(response["status"], "failed")
+        self.assertIn("terminal state", response["error"])
+
+    def test_queued_manual_job_still_holds_lease_if_kaggle_is_running(self) -> None:
+        class FakeSupabase:
+            enabled = True
+            job = SafeStaleJobFailureTests._job()
+            job.update(
+                {
+                    "status": "queued",
+                    "kaggle_submission_state": "manual_ready",
+                }
+            )
+            job.pop("kaggle_submitted_at")
+
+            def get_job(self, job_id, workspace_id):
+                return self.job
+
+            def fail_kaggle_job(self, job_id, workspace_id, error):
+                raise AssertionError("A running Kaggle notebook must retain the lease.")
+
+        with (
+            patch.object(main, "SUPABASE", FakeSupabase()),
+            patch.object(main, "_provider_for_workspace", return_value=main.PROVIDER),
+            patch.object(
+                main.PROVIDER, "get_run_state", return_value=("running", "running")
+            ),
         ):
             with self.assertRaises(main.HTTPException) as raised:
                 asyncio.run(main.fail_stale_job("stale-job", "workspace-id"))

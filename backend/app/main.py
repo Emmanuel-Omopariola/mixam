@@ -1158,11 +1158,18 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         60, int(os.environ.get("MIXAM_STUCK_JOB_SECONDS", "1800"))
     )
     submitted_at = job.get("kaggle_submitted_at")
-    can_mark_failed = False
-    if (
+    has_exact_kaggle_version = (
         job.get("status") in ACTIVE_JOB_STATUSES
         and isinstance(job.get("kaggle_kernel_ref"), str)
         and isinstance(job.get("kaggle_version"), int)
+    )
+    can_mark_failed = (
+        has_exact_kaggle_version
+        and job.get("kaggle_submission_state") == "manual_ready"
+    )
+    if (
+        not can_mark_failed
+        and has_exact_kaggle_version
         and isinstance(submitted_at, str)
     ):
         try:
