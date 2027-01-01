@@ -260,6 +260,30 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertIn("12,000", response.json()["detail"])
         prepare_manual.assert_not_called()
 
+    def test_max_length_script_with_crlf_line_endings_is_accepted(self) -> None:
+        project = self.client.get("/api/projects").json()[0]
+        profile = self.save_voice()
+        script = "x\r\n" * 5_999 + "xx"
+        self.assertEqual(len(script.replace("\r\n", "\n")), 12_000)
+
+        with (
+            patch("backend.app.main.kaggle_token_configured", return_value=True),
+            patch("backend.app.main._prepare_manual_job"),
+        ):
+            response = self.client.post(
+                "/api/jobs",
+                data={
+                    "project_id": project["id"],
+                    "voice_profile_id": profile["id"],
+                    "consent_to_kaggle": "true",
+                },
+                files={"script": (None, script)},
+            )
+
+        self.assertEqual(response.status_code, 202, response.text)
+        job = STORE.get_job(response.json()["id"], "local-development-user")
+        self.assertEqual(job["script"], "x\n" * 5_999 + "xx")
+
     def test_second_local_job_is_rejected_while_manual_job_is_active(self) -> None:
         project = self.client.get("/api/projects").json()[0]
         profile = self.save_voice()

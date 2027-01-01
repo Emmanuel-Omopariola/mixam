@@ -1792,7 +1792,7 @@ async def create_job(
     )
     if not voice_profile:
         raise HTTPException(status_code=404, detail="Select a saved voice profile.")
-    clean_script = script.strip()
+    clean_script = script.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not clean_script or len(clean_script) > MAX_SCRIPT_CHARACTERS:
         raise HTTPException(
             status_code=422,
