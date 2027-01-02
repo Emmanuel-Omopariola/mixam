@@ -234,7 +234,7 @@ class NotebookNarrationTests(unittest.TestCase):
         request = open_url.call_args.args[0]
         self.assertEqual(request.get_method(), "PUT")
         self.assertEqual(request.get_header("Content-type"), "audio/wav")
-        self.assertEqual(request.get_header("X-upsert"), "false")
+        self.assertEqual(request.get_header("X-upsert"), "true")
         self.assertEqual(request.data, b"mock-wav-data")
 
     def test_flat_and_nested_inputs_generate_and_refresh_upload_before_put(self) -> None:
@@ -419,6 +419,27 @@ class NotebookNarrationTests(unittest.TestCase):
                     find_manifest(input_root)
 
         self.assertTrue(any(stray_file.name in line for line in logs.output))
+
+    def test_upload_url_refresh_falls_back_to_manifest_signed_url(self) -> None:
+        request_upload_url = self.functions["request_job_upload_url"]
+        fallback_url = "https://storage.example/upload?token=fallback"
+        with (
+            patch(
+                "urllib.request.urlopen",
+                side_effect=TimeoutError("temporary API timeout"),
+            ),
+            self.assertLogs("mixam-notebook-tests", level="WARNING"),
+        ):
+            result = request_upload_url(
+                {
+                    "upload_capability": "job-scoped-capability",
+                    "upload_url_endpoint":
+                        "https://mixam.example/api/jobs/job-id/upload-url",
+                    "signed_upload_url": fallback_url,
+                }
+            )
+
+        self.assertEqual(result, fallback_url)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
   "compatibility_date": "2026-12-30",
   "workers_dev": true,
   "vars": {
-    "MIXAM_CORS_ORIGINS": "https://mixam.pages.dev"
+    "MIXAM_CORS_ORIGINS": "https://mixam.pages.dev,https://mixam.us.ci",
+    "MIXAM_PUBLIC_API_ORIGIN": "https://mixam.us.ci"
   },
   "containers": [
     {

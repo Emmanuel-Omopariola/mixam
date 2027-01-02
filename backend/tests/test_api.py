@@ -1727,9 +1727,20 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             reference_path = root / "reference.wav"
             reference_path.write_bytes(b"mock reference")
             staged_notebook = {}
+            staged_manifest = {}
             dataset_id = f"owner/mixam-job-{self.job_id}"
 
             def run_cli(arguments):
+                if arguments[:2] == ["datasets", "create"]:
+                    dataset_root = Path(arguments[arguments.index("-p") + 1])
+                    staged_manifest.update(
+                        json.loads(
+                            (dataset_root / "mixam-job.json").read_text(
+                                encoding="utf-8"
+                            )
+                        )
+                    )
+                    return ""
                 if arguments[:2] == ["datasets", "files"]:
                     return json.dumps(
                         [{"name": "mixam-job.json"}, {"name": "reference.wav"}]
@@ -1764,7 +1775,11 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
                 patch.object(self.provider, "_run_cli", side_effect=run_cli),
             ):
-                self.provider.prepare_manual(job, reference_path, None)
+                self.provider.prepare_manual(
+                    job,
+                    reference_path,
+                    "https://storage.example/upload?token=fallback",
+                )
 
         source = "".join(staged_notebook["cells"][0]["source"])
         self.assertIn(
@@ -1776,6 +1791,13 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             source,
         )
         self.assertNotIn("SUPABASE_SECRET_KEY", source)
+        self.assertEqual(
+            staged_manifest["signed_upload_url"],
+            "https://storage.example/upload?token=fallback",
+        )
+        self.assertEqual(
+            staged_manifest["upload_capability"], "job-scoped-capability"
+        )
 
     def test_manual_input_repair_reuses_dataset_and_does_not_run_notebook(self) -> None:
         job = {

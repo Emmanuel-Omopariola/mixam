@@ -109,6 +109,17 @@ names, and one of the secret/service-role key names are configured. Do not put
 the secret/service-role key, Kaggle token, encryption key, or owner-link key in
 frontend variables or source control.
 
+For the Cloudflare deployment, set `MIXAM_API_ORIGIN` in the Pages project's
+production Variables and Secrets to the HTTPS origin of the `mixam-backend`
+Worker. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`,
+`KAGGLE_API_TOKEN`, and `MIXAM_TOKEN_ENCRYPTION_KEY` as backend Worker secrets;
+the encryption key must match the value used by the currently deployed backend.
+Set `MIXAM_PUBLIC_API_ORIGIN=https://mixam.us.ci` and
+`MIXAM_CORS_ORIGINS=https://mixam.us.ci,https://mixam.pages.dev` as backend
+Worker variables. The Worker forwards these runtime values into its container.
+Session cookies are marked `Secure`, `HttpOnly`, and `SameSite=Strict` when
+requests arrive over HTTPS; no separate cookie setting is needed.
+
 ## Manual Kaggle generation
 
 1. Sign in to a Supabase-backed Mixam workspace and connect a Kaggle account in
@@ -122,7 +133,8 @@ frontend variables or source control.
    mark that you started the run.
 5. The notebook recursively finds the single job manifest under
    `/kaggle/input`, generates the WAV, then asks Mixam for a fresh
-   job-scoped upload URL and retries a failed upload. When it finishes, Mixam
+   job-scoped upload URL (with the manifest's signed upload URL as a fallback)
+   and retries a failed upload. When it finishes, Mixam
    validates and saves the job's WAV. If automatic upload still fails, use the
    job's WAV upload control.
 

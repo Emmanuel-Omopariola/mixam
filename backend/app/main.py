@@ -1931,6 +1931,11 @@ async def create_job(
             job["upload_url_endpoint"] = (
                 f"{MIXAM_PUBLIC_API_ORIGIN}/api/jobs/{job_id}/upload-url"
             )
+            signed_upload_url = SUPABASE.create_signed_upload_url(
+                "generated-audio",
+                _manual_audio_object_path(job),
+                upsert=True,
+            )
         except Exception as exc:
             logger.exception("Could not prepare a renewable audio upload capability.")
             raise HTTPException(
