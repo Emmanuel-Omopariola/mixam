@@ -94,6 +94,58 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def test_job_upload_url_refresh_is_scoped_to_active_job(self) -> None:
+        fake_supabase = MagicMock()
+        fake_supabase.enabled = True
+        fake_supabase.verify_job_upload_capability.return_value = "workspace-id"
+        fake_supabase.get_job.return_value = {
+            "id": "job-id",
+            "owner_id": "workspace-id",
+            "project_id": "project-id",
+            "status": "running",
+            "kaggle_submission_state": "manual_ready",
+        }
+        fake_supabase.create_signed_upload_url.return_value = (
+            "https://storage.example/upload?token=fresh"
+        )
+        with patch.object(main, "SUPABASE", fake_supabase):
+            response = self.client.post(
+                "/api/jobs/job-id/upload-url",
+                headers={"X-Mixam-Upload-Capability": "job-capability"},
+                json={},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["signed_upload_url"],
+            "https://storage.example/upload?token=fresh",
+        )
+        fake_supabase.verify_job_upload_capability.assert_called_once_with(
+            "job-capability", "job-id"
+        )
+        fake_supabase.create_signed_upload_url.assert_called_once_with(
+            "generated-audio",
+            "workspace-id/project-id/job-id/generated.wav",
+            upsert=True,
+        )
+
+    def test_job_upload_url_refresh_rejects_invalid_capability(self) -> None:
+        fake_supabase = MagicMock()
+        fake_supabase.enabled = True
+        fake_supabase.verify_job_upload_capability.side_effect = ValueError(
+            "invalid"
+        )
+        with patch.object(main, "SUPABASE", fake_supabase):
+            response = self.client.post(
+                "/api/jobs/job-id/upload-url",
+                headers={"X-Mixam-Upload-Capability": "bad"},
+                json={},
+            )
+
+        self.assertEqual(response.status_code, 401)
+        fake_supabase.get_job.assert_not_called()
+        fake_supabase.create_signed_upload_url.assert_not_called()
+
     def test_voice_profile_can_be_saved_reloaded_and_deleted(self) -> None:
         profile = self.save_voice()
         self.assertEqual(profile["name"], "Test voice")
@@ -1097,6 +1149,32 @@ class WorkspaceAccessTests(unittest.TestCase):
 
 
 class SupabaseStorageTests(unittest.TestCase):
+    def test_job_upload_capability_is_job_bound_and_signed(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "SUPABASE_URL": "https://project.example",
+                "SUPABASE_PUBLISHABLE_KEY": "publishable-placeholder",
+                "SUPABASE_SECRET_KEY": "test-secret-key",
+            },
+        ):
+            gateway = main.SupabaseGateway()
+
+        capability = gateway.create_job_upload_capability(
+            "workspace-id", "job-id"
+        )
+
+        self.assertEqual(
+            gateway.verify_job_upload_capability(capability, "job-id"),
+            "workspace-id",
+        )
+        with self.assertRaisesRegex(ValueError, "Invalid job upload capability"):
+            gateway.verify_job_upload_capability(capability, "another-job")
+        payload, signature = capability.split(".")
+        tampered = f"{payload}.{signature[:-1]}{'A' if signature[-1] != 'A' else 'B'}"
+        with self.assertRaisesRegex(ValueError, "Invalid job upload capability"):
+            gateway.verify_job_upload_capability(tampered, "job-id")
+
     def test_missing_private_object_400_is_treated_as_not_uploaded(self) -> None:
         gateway = main.SupabaseGateway()
         response = httpx.Response(
@@ -1178,6 +1256,27 @@ class SupabaseStorageTests(unittest.TestCase):
         )
         self.assertTrue(urlsplit(signed_url).query.startswith("token="))
         self.assertIs(post.call_args.kwargs["json"]["upsert"], False)
+
+    def test_signed_upload_url_can_be_refreshed_idempotently_for_job(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "SUPABASE_URL": "https://project.example",
+                "SUPABASE_PUBLISHABLE_KEY": "publishable-placeholder",
+                "SUPABASE_SECRET_KEY": "secret-placeholder",
+            },
+        ):
+            gateway = main.SupabaseGateway()
+        response = httpx.Response(
+            200,
+            json={"url": "/object/upload/sign/generated-audio/job/generated.wav"},
+        )
+        with patch("backend.app.supabase.httpx.post", return_value=response) as post:
+            gateway.create_signed_upload_url(
+                "generated-audio", "job/generated.wav", upsert=True
+            )
+
+        self.assertIs(post.call_args.kwargs["json"]["upsert"], True)
 
     def test_signed_upload_url_rejects_an_external_host(self) -> None:
         with patch.dict(
@@ -1590,6 +1689,93 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             if call[:2] == ["datasets", "download"]
         )
         self.assertLess(last_download, first_push)
+
+    def test_manual_preparation_injects_job_upload_capability_into_notebook(self) -> None:
+        job = {
+            **self.job,
+            "kaggle_username": "owner",
+            "upload_capability": "job-scoped-capability",
+            "upload_url_endpoint":
+                "https://mixam.example/api/jobs/job-id/upload-url",
+        }
+        with tempfile.TemporaryDirectory(
+            prefix="mixam-manual-upload-capability-"
+        ) as temp_dir:
+            root = Path(temp_dir)
+            kernel_dir = self._mock_kernel_directory(root)
+            template = {
+                "cells": [
+                    {
+                        "id": "setup",
+                        "cell_type": "code",
+                        "execution_count": None,
+                        "metadata": {},
+                        "outputs": [],
+                        "source": [
+                            "JOB_UPLOAD_CAPABILITY = None\n",
+                            "JOB_UPLOAD_URL_ENDPOINT = None\n",
+                        ],
+                    }
+                ],
+                "metadata": {},
+                "nbformat": 4,
+                "nbformat_minor": 5,
+            }
+            (kernel_dir / "worker.ipynb").write_text(
+                json.dumps(template), encoding="utf-8"
+            )
+            reference_path = root / "reference.wav"
+            reference_path.write_bytes(b"mock reference")
+            staged_notebook = {}
+            dataset_id = f"owner/mixam-job-{self.job_id}"
+
+            def run_cli(arguments):
+                if arguments[:2] == ["datasets", "files"]:
+                    return json.dumps(
+                        [{"name": "mixam-job.json"}, {"name": "reference.wav"}]
+                    )
+                if arguments[:2] == ["datasets", "download"]:
+                    download_root = Path(arguments[arguments.index("--path") + 1])
+                    (download_root / "mixam-job.json").write_text(
+                        json.dumps(
+                            {
+                                "job_id": job["id"],
+                                "script": job["script"],
+                                "upload_capability": job["upload_capability"],
+                                "upload_url_endpoint": job["upload_url_endpoint"],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return ""
+                if arguments[:2] == ["kernels", "push"]:
+                    push_root = Path(arguments[arguments.index("-p") + 1])
+                    staged_notebook.update(
+                        json.loads(
+                            (push_root / "worker.ipynb").read_text(
+                                encoding="utf-8"
+                            )
+                        )
+                    )
+                    return "Kernel version 19 successfully saved without running."
+                return ""
+
+            with (
+                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
+                patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            ):
+                self.provider.prepare_manual(job, reference_path, None)
+
+        source = "".join(staged_notebook["cells"][0]["source"])
+        self.assertIn(
+            "JOB_UPLOAD_CAPABILITY = \"job-scoped-capability\"", source
+        )
+        self.assertIn(
+            "JOB_UPLOAD_URL_ENDPOINT = "
+            "\"https://mixam.example/api/jobs/job-id/upload-url\"",
+            source,
+        )
+        self.assertNotIn("SUPABASE_SECRET_KEY", source)
 
     def test_manual_input_repair_reuses_dataset_and_does_not_run_notebook(self) -> None:
         job = {

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -27,6 +30,50 @@ class SupabaseGateway:
 
     def public_config(self) -> dict[str, str | bool | None]:
         return {"enabled": self.enabled}
+
+    def create_job_upload_capability(self, workspace_id: str, job_id: str) -> str:
+        if not self.service_key:
+            raise RuntimeError("Supabase is not configured for job uploads.")
+        payload = f"mixam-job-upload-v1:{workspace_id}:{job_id}".encode("utf-8")
+        signature = hmac.new(
+            self.service_key.encode("utf-8"), payload, hashlib.sha256
+        ).digest()
+        return ".".join(
+            base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+            for value in (payload, signature)
+        )
+
+    def verify_job_upload_capability(self, capability: str, job_id: str) -> str:
+        if not self.service_key or not isinstance(capability, str):
+            raise ValueError("Invalid job upload capability.")
+        parts = capability.split(".")
+        if len(parts) != 2:
+            raise ValueError("Invalid job upload capability.")
+        try:
+            payload, supplied_signature = (
+                base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+                for part in parts
+            )
+        except (ValueError, TypeError):
+            raise ValueError("Invalid job upload capability.") from None
+        expected_signature = hmac.new(
+            self.service_key.encode("utf-8"), payload, hashlib.sha256
+        ).digest()
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            raise ValueError("Invalid job upload capability.")
+        try:
+            version, workspace_id, capability_job_id = payload.decode(
+                "utf-8"
+            ).split(":", 2)
+        except (UnicodeDecodeError, ValueError):
+            raise ValueError("Invalid job upload capability.") from None
+        if (
+            version != "mixam-job-upload-v1"
+            or not workspace_id
+            or capability_job_id != job_id
+        ):
+            raise ValueError("Invalid job upload capability.")
+        return workspace_id
 
     def verify_access_token(self, access_token: str) -> str:
         response = httpx.get(
@@ -1020,7 +1067,9 @@ class SupabaseGateway:
                 f"Supabase storage upload failed with HTTP {response.status_code}."
             )
 
-    def create_signed_upload_url(self, bucket: str, object_path: str) -> str:
+    def create_signed_upload_url(
+        self, bucket: str, object_path: str, *, upsert: bool = False
+    ) -> str:
         encoded_path = quote(object_path, safe="/")
         response = httpx.post(
             f"{self.url}/storage/v1/object/upload/sign/{bucket}/{encoded_path}",
@@ -1029,7 +1078,7 @@ class SupabaseGateway:
                 "Authorization": f"Bearer {self.service_key}",
                 "Content-Type": "application/json",
             },
-            json={"upsert": False},
+            json={"upsert": upsert},
             timeout=15,
         )
         if not response.is_success:

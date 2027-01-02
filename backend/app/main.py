@@ -101,6 +101,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+MIXAM_PUBLIC_API_ORIGIN = os.environ.get(
+    "MIXAM_PUBLIC_API_ORIGIN", "https://mixam.us.ci"
+).strip().rstrip("/")
 
 
 def _origin_key(value: str) -> tuple[str, str, int] | None:
@@ -1273,6 +1276,52 @@ def _manual_audio_object_path(job: dict[str, Any]) -> str:
     return f"{job['owner_id']}/{job['project_id']}/{job['id']}/generated.wav"
 
 
+@app.post("/api/jobs/{job_id}/upload-url")
+async def refresh_manual_job_upload_url(
+    job_id: str,
+    upload_capability: str = Header(
+        default="", alias="X-Mixam-Upload-Capability"
+    ),
+) -> dict[str, str]:
+    if not SUPABASE.enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Audio upload URL refresh requires the configured Supabase backend.",
+        )
+    try:
+        owner_id = SUPABASE.verify_job_upload_capability(
+            upload_capability, job_id
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=401, detail="Invalid job upload capability."
+        ) from exc
+    job = SUPABASE.get_job(job_id, owner_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Generation job not found.")
+    if (
+        job.get("status") not in {"queued", "running"}
+        or job.get("kaggle_submission_state") != "manual_ready"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This job is no longer accepting generated audio.",
+        )
+    try:
+        signed_upload_url = SUPABASE.create_signed_upload_url(
+            "generated-audio",
+            _manual_audio_object_path(job),
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not refresh upload URL for job %s.", job_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Could not create a fresh audio upload URL. Retry the upload.",
+        ) from exc
+    return {"signed_upload_url": signed_upload_url}
+
+
 def _inspect_generated_wav(content: bytes) -> dict[str, Any]:
     if not content or len(content) > MAX_GENERATED_AUDIO_BYTES:
         raise HTTPException(
@@ -1867,11 +1916,23 @@ async def create_job(
     signed_upload_url = None
     if SUPABASE.enabled:
         try:
-            signed_upload_url = SUPABASE.create_signed_upload_url(
-                "generated-audio", _manual_audio_object_path(job)
+            public_api_origin = urlsplit(MIXAM_PUBLIC_API_ORIGIN)
+            if (
+                public_api_origin.scheme != "https"
+                or not public_api_origin.netloc
+                or public_api_origin.path
+                or public_api_origin.query
+                or public_api_origin.fragment
+            ):
+                raise ValueError("MIXAM_PUBLIC_API_ORIGIN must be an HTTPS origin.")
+            job["upload_capability"] = SUPABASE.create_job_upload_capability(
+                owner_id, job_id
+            )
+            job["upload_url_endpoint"] = (
+                f"{MIXAM_PUBLIC_API_ORIGIN}/api/jobs/{job_id}/upload-url"
             )
         except Exception as exc:
-            logger.exception("Could not create a job-scoped audio upload capability.")
+            logger.exception("Could not prepare a renewable audio upload capability.")
             raise HTTPException(
                 status_code=503,
                 detail="Could not prepare secure audio upload for this job.",
@@ -2185,6 +2246,12 @@ async def repair_manual_job_input(
             )
 
         try:
+            job["upload_capability"] = SUPABASE.create_job_upload_capability(
+                owner_id, job_id
+            )
+            job["upload_url_endpoint"] = (
+                f"{MIXAM_PUBLIC_API_ORIGIN}/api/jobs/{job_id}/upload-url"
+            )
             repaired_kernel_ref, repaired_version = provider.repair_manual_job(job)
         except KaggleNetworkError as exc:
             raise HTTPException(

@@ -177,7 +177,13 @@ class KaggleJobProvider:
                 not isinstance(manifest, dict)
                 or manifest.get("job_id") != job.get("id")
                 or manifest.get("script") != job.get("script")
-                or not isinstance(manifest.get("signed_upload_url"), str)
+                or not (
+                    (
+                        isinstance(manifest.get("upload_capability"), str)
+                        and isinstance(manifest.get("upload_url_endpoint"), str)
+                    )
+                    or isinstance(manifest.get("signed_upload_url"), str)
+                )
             ):
                 raise KaggleJobError(
                     "The saved Kaggle dataset does not match this job."
@@ -261,6 +267,20 @@ class KaggleJobProvider:
         }
         if signed_upload_url:
             manifest["signed_upload_url"] = signed_upload_url
+        upload_capability = job.get("upload_capability")
+        upload_url_endpoint = job.get("upload_url_endpoint")
+        if upload_capability or upload_url_endpoint:
+            if not (
+                isinstance(upload_capability, str)
+                and upload_capability
+                and isinstance(upload_url_endpoint, str)
+                and upload_url_endpoint
+            ):
+                raise KaggleJobError(
+                    "The job's renewable upload capability is incomplete."
+                )
+            manifest["upload_capability"] = upload_capability
+            manifest["upload_url_endpoint"] = upload_url_endpoint
         (staging_root / "mixam-job.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -400,10 +420,68 @@ class KaggleJobProvider:
         metadata["is_private"] = "true"
         metadata["dataset_sources"] = [dataset_id]
         staging_root.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(
-            KERNEL_DIR / metadata["code_file"],
-            staging_root / metadata["code_file"],
-        )
+        notebook_path = KERNEL_DIR / metadata["code_file"]
+        staged_notebook_path = staging_root / metadata["code_file"]
+        upload_capability = job.get("upload_capability")
+        upload_url_endpoint = job.get("upload_url_endpoint")
+        if upload_capability or upload_url_endpoint:
+            if not (
+                isinstance(upload_capability, str)
+                and upload_capability
+                and isinstance(upload_url_endpoint, str)
+                and upload_url_endpoint
+            ):
+                raise KaggleJobError(
+                    "The job's renewable upload capability is incomplete."
+                )
+            try:
+                notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise KaggleJobError("Could not read the Mixam notebook template.") from exc
+            code_cells = [
+                cell
+                for cell in notebook.get("cells", [])
+                if isinstance(cell, dict) and cell.get("cell_type") == "code"
+            ]
+            if not code_cells:
+                raise KaggleJobError("The Mixam notebook has no setup code cell.")
+            first_cell = code_cells[0]
+            source_value = first_cell.get("source")
+            source = (
+                source_value
+                if isinstance(source_value, str)
+                else "".join(source_value)
+                if isinstance(source_value, list)
+                and all(isinstance(line, str) for line in source_value)
+                else None
+            )
+            if source is None:
+                raise KaggleJobError("The Mixam notebook setup cell is invalid.")
+            capability_placeholder = "JOB_UPLOAD_CAPABILITY = None\n"
+            endpoint_placeholder = "JOB_UPLOAD_URL_ENDPOINT = None\n"
+            if (
+                source.count(capability_placeholder) != 1
+                or source.count(endpoint_placeholder) != 1
+            ):
+                raise KaggleJobError(
+                    "The Mixam notebook template is missing upload capability settings."
+                )
+            source = source.replace(
+                capability_placeholder,
+                f"JOB_UPLOAD_CAPABILITY = {json.dumps(upload_capability)}\n",
+                1,
+            ).replace(
+                endpoint_placeholder,
+                f"JOB_UPLOAD_URL_ENDPOINT = {json.dumps(upload_url_endpoint)}\n",
+                1,
+            )
+            first_cell["source"] = source.splitlines(keepends=True)
+            staged_notebook_path.write_text(
+                json.dumps(notebook, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        else:
+            shutil.copyfile(notebook_path, staged_notebook_path)
         (staging_root / "kernel-metadata.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
         )

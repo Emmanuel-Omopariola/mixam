@@ -99,6 +99,7 @@ environment. This guide lists **names only**:
 | `MIXAM_TOKEN_ENCRYPTION_KEY` | Encrypts stored workspace Kaggle tokens. |
 | `MIXAM_OWNER_LINK_KEY` | Enables the owner-link sign-in flow when an owner account is configured. |
 | `MIXAM_CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
+| `MIXAM_PUBLIC_API_ORIGIN` | Public HTTPS origin serving the API, used by Kaggle to request a fresh job-scoped audio upload URL; defaults to `https://mixam.us.ci`. |
 | `MIXAM_DATA_DIR` | Optional local data directory override. |
 | `MIXAM_STUCK_JOB_SECONDS` | Stale-job timing threshold. |
 | `MIXAM_API_ORIGIN` | Frontend Pages Function proxy target; not needed for local Vite development. |
@@ -119,9 +120,11 @@ frontend variables or source control.
    `kernels push --no-run`. It does **not** start GPU inference automatically.
 4. Open the supplied Kaggle link and press **Run All**. Return to Mixam and
    mark that you started the run.
-5. When the notebook finishes, Mixam validates and saves the job's WAV. If the
-   notebook's signed upload is unavailable, use the job's WAV upload control.
-   The signed upload path is available in Supabase mode.
+5. The notebook recursively finds the single job manifest under
+   `/kaggle/input`, generates the WAV, then asks Mixam for a fresh
+   job-scoped upload URL and retries a failed upload. When it finishes, Mixam
+   validates and saves the job's WAV. If automatic upload still fails, use the
+   job's WAV upload control.
 
 If Kaggle reports that the job input is missing after a run has stopped, use
 **Repair Kaggle input** on that queued job. Mixam verifies the previous
