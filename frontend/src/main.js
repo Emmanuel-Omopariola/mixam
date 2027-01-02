@@ -947,6 +947,7 @@ function renderJob(job) {
   });
   const metric = job.metrics?.audio_duration_seconds;
   const duration = Number.isFinite(Number(metric)) ? `${Number(metric).toFixed(1)} sec` : "WAV";
+  const inputNeedsRemount = job.phase?.startsWith("Kaggle input repaired.") ?? false;
   return `
     <article class="job-item ${failed ? "job-failed" : ""}" data-job-id="${escapeHtml(job.id)}">
       <div class="job-item-top">
@@ -964,7 +965,7 @@ function renderJob(job) {
         <div class="manual-job-actions">
           <ol class="manual-kaggle-steps">
             <li>Open this job's Kaggle notebook.</li>
-            <li>Tap <strong>Run All</strong>.</li>
+            <li>${inputNeedsRemount ? "Restart the notebook session, then tap" : "Tap"} <strong>Run All</strong>.</li>
             <li>Return here for your audio.</li>
           </ol>
           <a class="logs-button open-kaggle-button" href="${escapeHtml(job.kaggleNotebookUrl)}" target="_blank" rel="noopener noreferrer">Open Kaggle notebook ↗</a>
@@ -1664,7 +1665,7 @@ elements.jobs.addEventListener("click", async (event) => {
     try {
       await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/repair-input`, { method: "POST" });
       await loadJobs();
-      showToast("Input repaired. Reopen this job's Kaggle notebook, then click Run All.");
+      showToast("Input repaired. Restart this Kaggle notebook session, then click Run All.");
     } catch (error) {
       showToast(error.message, true);
       button.disabled = false;

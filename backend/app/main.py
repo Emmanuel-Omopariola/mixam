@@ -2197,7 +2197,7 @@ async def repair_manual_job_input(
                 detail=f"Kaggle could not reattach this job's private input: {exc}",
             ) from exc
 
-        phase = "Kaggle input repaired. Reopen the notebook and click Run All."
+        phase = "Kaggle input repaired. Restart the notebook session, then click Run All."
         try:
             _write_job_update(
                 job_id,

@@ -127,6 +127,8 @@ If Kaggle reports that the job input is missing after a run has stopped, use
 **Repair Kaggle input** on that queued job. Mixam verifies the previous
 notebook version is terminal, then republishes the same job notebook with its
 existing private dataset; it does not create another job or start the GPU.
+After repair, restart the Kaggle notebook session so the dataset is mounted,
+then press **Run All**.
 
 The notebook installs pinned `qwen-tts` dependencies at run time, loads the
 pinned Qwen3-TTS 0.6B Base model, and targets one Tesla T4 at `cuda:0`. Mixam

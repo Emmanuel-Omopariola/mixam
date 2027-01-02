@@ -23,6 +23,8 @@ _TERMINAL_FAILURE = {
     "canceled",
     "cancel_acknowledged",
 }
+_DATASET_READY_TIMEOUT_SECONDS = 60
+_DATASET_READY_POLL_SECONDS = 2
 
 
 def _is_transient_network_failure(message: str) -> bool:
@@ -278,6 +280,83 @@ class KaggleJobProvider:
         self._run_cli(["datasets", "create", "-p", str(staging_root)])
         return dataset_id
 
+    def _wait_for_private_dataset(self, dataset_id: str, job: dict[str, Any]) -> None:
+        deadline = time.monotonic() + _DATASET_READY_TIMEOUT_SECONDS
+        last_problem = "Kaggle has not listed the job dataset files yet."
+        while True:
+            try:
+                files_output = self._run_cli(
+                    ["datasets", "files", dataset_id, "--format", "json"]
+                )
+                dataset_files = json.loads(files_output)
+                if not isinstance(dataset_files, list):
+                    raise KaggleJobError(
+                        "Kaggle returned invalid job dataset file metadata."
+                    )
+                filenames = {
+                    entry.get("name")
+                    for entry in dataset_files
+                    if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                }
+                if {"mixam-job.json", "reference.wav"}.issubset(filenames):
+                    with tempfile.TemporaryDirectory(
+                        prefix="mixam-kaggle-dataset-ready-"
+                    ) as temp_dir:
+                        download_root = Path(temp_dir)
+                        self._run_cli(
+                            [
+                                "datasets",
+                                "download",
+                                dataset_id,
+                                "--file",
+                                "mixam-job.json",
+                                "--path",
+                                str(download_root),
+                                "--unzip",
+                            ]
+                        )
+                        try:
+                            manifest = json.loads(
+                                (download_root / "mixam-job.json").read_text(
+                                    encoding="utf-8"
+                                )
+                            )
+                        except (OSError, json.JSONDecodeError) as exc:
+                            raise KaggleJobError(
+                                "Could not read the uploaded Kaggle job manifest."
+                            ) from exc
+                    if (
+                        not isinstance(manifest, dict)
+                        or manifest.get("job_id") != job.get("id")
+                        or manifest.get("script") != job.get("script")
+                    ):
+                        raise KaggleJobError(
+                            "The uploaded Kaggle dataset does not match this job."
+                        )
+                    return
+                last_problem = (
+                    "Kaggle has not listed both the job manifest and reference audio yet."
+                )
+            except KaggleNetworkError as exc:
+                last_problem = str(exc)
+            except KaggleJobError as exc:
+                detail = str(exc).casefold()
+                if not any(
+                    marker in detail
+                    for marker in ("404", "not found", "not yet available")
+                ):
+                    raise
+                last_problem = str(exc)
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise KaggleJobError(
+                    "Kaggle did not finish publishing the private job dataset in "
+                    f"{_DATASET_READY_TIMEOUT_SECONDS} seconds: {last_problem}",
+                    retained_dataset_id=dataset_id,
+                )
+            time.sleep(min(_DATASET_READY_POLL_SECONDS, remaining))
+
     def prepare_manual(
         self,
         job: dict[str, Any],
@@ -298,6 +377,7 @@ class KaggleJobProvider:
             )
             if on_dataset_created:
                 on_dataset_created(dataset_id)
+            self._wait_for_private_dataset(dataset_id, job)
             kernel_ref, version = self._push_job_kernel(
                 dataset_id,
                 job,

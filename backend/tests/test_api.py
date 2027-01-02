@@ -1527,6 +1527,70 @@ class KaggleVersionTrackingTests(unittest.TestCase):
         )
         return kernel_dir
 
+    @staticmethod
+    def _dataset_ready_cli_response(arguments, job):
+        if arguments[:2] == ["datasets", "files"]:
+            return json.dumps(
+                [{"name": "mixam-job.json"}, {"name": "reference.wav"}]
+            )
+        if arguments[:2] == ["datasets", "download"]:
+            download_root = Path(arguments[arguments.index("--path") + 1])
+            (download_root / "mixam-job.json").write_text(
+                json.dumps({"job_id": job["id"], "script": job["script"]}),
+                encoding="utf-8",
+            )
+            return ""
+        return None
+
+    def test_manual_preparation_waits_until_dataset_is_ready_before_push(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="mixam-manual-dataset-readiness-"
+        ) as temp_dir:
+            root = Path(temp_dir)
+            kernel_dir = self._mock_kernel_directory(root)
+            reference_path = root / "reference.wav"
+            reference_path.write_bytes(b"mock reference")
+            calls = []
+            file_listing_attempts = 0
+
+            def run_cli(arguments):
+                nonlocal file_listing_attempts
+                calls.append(arguments)
+                if arguments[:2] == ["datasets", "files"]:
+                    file_listing_attempts += 1
+                    if file_listing_attempts == 1:
+                        return json.dumps([])
+                ready_response = self._dataset_ready_cli_response(
+                    arguments, self.job
+                )
+                if ready_response is not None:
+                    return ready_response
+                if arguments[:2] == ["kernels", "push"]:
+                    return "Kernel version 14 successfully saved without running."
+                return ""
+
+            with (
+                patch("backend.app.kaggle_provider.KERNEL_DIR", kernel_dir),
+                patch("backend.app.kaggle_provider.time.sleep") as sleep,
+                patch.object(self.provider, "_run_cli", side_effect=run_cli),
+            ):
+                self.provider.prepare_manual(self.job, reference_path, None)
+
+        self.assertEqual(file_listing_attempts, 2)
+        sleep.assert_called_once()
+        self.assertLessEqual(sleep.call_args.args[0], 2)
+        first_push = next(
+            index
+            for index, call in enumerate(calls)
+            if call[:2] == ["kernels", "push"]
+        )
+        last_download = max(
+            index
+            for index, call in enumerate(calls)
+            if call[:2] == ["datasets", "download"]
+        )
+        self.assertLess(last_download, first_push)
+
     def test_manual_input_repair_reuses_dataset_and_does_not_run_notebook(self) -> None:
         job = {
             "id": self.job_id,
@@ -1604,6 +1668,11 @@ class KaggleVersionTrackingTests(unittest.TestCase):
                 if arguments[:2] == ["datasets", "create"]:
                     manifest = Path(arguments[arguments.index("-p") + 1]) / "mixam-job.json"
                     manifests.append(json.loads(manifest.read_text(encoding="utf-8")))
+                ready_response = self._dataset_ready_cli_response(
+                    arguments, self.job
+                )
+                if ready_response is not None:
+                    return ready_response
                 if arguments[:2] == ["kernels", "push"]:
                     push_root = Path(arguments[arguments.index("-p") + 1])
                     pushed_metadata = json.loads(
@@ -1654,6 +1723,11 @@ class KaggleVersionTrackingTests(unittest.TestCase):
 
             def run_cli(arguments):
                 calls.append(arguments)
+                ready_response = self._dataset_ready_cli_response(
+                    arguments, self.job
+                )
+                if ready_response is not None:
+                    return ready_response
                 if arguments[:2] == ["kernels", "push"]:
                     return "Kernel pushed successfully."
                 return ""
@@ -1687,6 +1761,11 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             reference_path.write_bytes(b"mock reference")
 
             def run_cli(arguments):
+                ready_response = self._dataset_ready_cli_response(
+                    arguments, self.job
+                )
+                if ready_response is not None:
+                    return ready_response
                 if arguments[:2] == ["kernels", "push"]:
                     return (
                         "The following are not valid dataset sources and could not "
@@ -1721,6 +1800,11 @@ class KaggleVersionTrackingTests(unittest.TestCase):
             reference_path.write_bytes(b"mock reference")
 
             def run_cli(arguments):
+                ready_response = self._dataset_ready_cli_response(
+                    arguments, self.job
+                )
+                if ready_response is not None:
+                    return ready_response
                 if arguments[:2] == ["kernels", "push"]:
                     return (
                         "WARNING: Dataset source was rejected; unable to attach "
